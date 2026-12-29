@@ -19,6 +19,7 @@ type HealthReader interface {
 	DailySleep(context.Context, string) (*garmin.Sleep, error)
 	DailyHRV(context.Context, string) (*garmin.HRV, error)
 	DailyHeartRate(context.Context, string) (*garmin.HeartRate, error)
+	DailySpO2(context.Context, string) (*garmin.SpO2, error)
 	SleepSummaries(context.Context, string, string) ([]garmin.Sleep, error)
 	BodyBatteryReports(context.Context, string, string) ([]garmin.BodyBatteryReport, error)
 	WeightEntries(context.Context, string, string) ([]garmin.WeightEntry, error)
@@ -48,6 +49,11 @@ type HRVOutput struct {
 type HeartRateOutput struct {
 	Date string            `json:"date"`
 	Data *garmin.HeartRate `json:"data"`
+}
+
+type SpO2Output struct {
+	Date string       `json:"date"`
+	Data *garmin.SpO2 `json:"data"`
 }
 
 type DateRangeInput struct {
@@ -235,6 +241,17 @@ func New(reader HealthReader) *mcp.Server {
 		}
 		data, err := reader.DailyHeartRate(ctx, input.Date)
 		return nil, HeartRateOutput{Date: input.Date, Data: data}, publicError(err)
+	})
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "get_daily_spo2",
+		Description: "Read Garmin daily blood oxygen saturation (SpO2) measurements in percent: average, lowest, latest, trailing seven-day average, sleep average and tomorrow-sleep average as named by Garmin. Calendar dates and measurements are returned without timezone conversion or medical interpretation. Missing measurements are unavailable, not zero. Reuses the local cache; excludes raw readings, descriptors, timestamps, identifiers and GPS.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input DateInput) (*mcp.CallToolResult, SpO2Output, error) {
+		if !validDate(input.Date) {
+			return nil, SpO2Output{}, garmin.ErrInvalidDate
+		}
+		data, err := reader.DailySpO2(ctx, input.Date)
+		return nil, SpO2Output{Date: input.Date, Data: data}, publicError(err)
 	})
 	return server
 }

@@ -56,6 +56,12 @@ func fixtureClient(t *testing.T) (*garmin.Client, *atomic.Int64) {
 		if date == "" {
 			date = r.URL.Query().Get("startDate")
 		}
+		if strings.HasPrefix(r.URL.Path, "/wellness-service/wellness/daily/spo2acclimation/") {
+			date = strings.TrimPrefix(r.URL.Path, "/wellness-service/wellness/daily/spo2acclimation/")
+			if r.URL.RawQuery != "" {
+				t.Error("unexpected SpO2 query")
+			}
+		}
 		if strings.HasPrefix(r.URL.Path, "/hrv-service/hrv/") {
 			date = strings.TrimPrefix(r.URL.Path, "/hrv-service/hrv/")
 			if r.URL.RawQuery != "" {
@@ -163,6 +169,8 @@ func fixtureClient(t *testing.T) (*garmin.Client, *atomic.Int64) {
 			} else {
 				fmt.Fprint(w, "]")
 			}
+		case "/wellness-service/wellness/daily/spo2acclimation/" + date:
+			fmt.Fprintf(w, `{"calendarDate":%q,"averageSpO2":97.25,"lowestSpO2":0,"lastSevenDaysAvgSpO2":96.75,"latestSpO2":98,"avgSleepSpO2":95.5,"avgTomorrowSleepSpO2":null,"spO2SingleValues":[[123,98]],"spO2SingleValuesDescriptorList":[{"key":"private"}],"spO2HourlyAverages":[[123,98]],"spO2HourlyAveragesDescriptorList":[{"key":"private"}],"monitoringEnvironmentValues":[[123,1]],"monitoringEnvironmentValuesDescriptorList":[{"key":"private"}],"gps":{"latitude":45},"userProfilePK":123,"latestSpO2TimestampGMT":"private-time"}`, date)
 		case "/wellness-service/wellness/dailyHeartRate":
 			if r.URL.Query().Get("date") != date || len(r.URL.Query()) != 1 {
 				t.Error("incorrect heart rate query")
@@ -223,7 +231,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Tools) != 9 {
+	if len(list.Tools) != 10 {
 		t.Fatalf("got %d tools", len(list.Tools))
 	}
 	found := map[string]bool{}
@@ -233,7 +241,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 			t.Fatalf("missing schemas/annotations for %s", tool.Name)
 		}
 	}
-	if !found["get_daily_summary"] || !found["get_daily_sleep"] || !found["get_sleep_summaries"] || !found["get_daily_hrv"] || !found["get_body_battery_reports"] || !found["get_weight_entries"] || !found["get_vo2_max_summaries"] || !found["get_stress_summaries"] || !found["get_daily_heart_rate"] {
+	if !found["get_daily_summary"] || !found["get_daily_sleep"] || !found["get_sleep_summaries"] || !found["get_daily_hrv"] || !found["get_body_battery_reports"] || !found["get_weight_entries"] || !found["get_vo2_max_summaries"] || !found["get_stress_summaries"] || !found["get_daily_heart_rate"] || !found["get_daily_spo2"] {
 		t.Fatalf("unexpected tools: %v", found)
 	}
 	for _, tc := range []struct {
@@ -268,6 +276,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	}
 	exerciseDailyHRV(t, ctx, session)
 	exerciseDailyHeartRate(t, ctx, session)
+	exerciseDailySpO2(t, ctx, session)
 	exerciseSleepSummaries(t, ctx, session)
 	exerciseBodyBatteryReports(t, ctx, session)
 	exerciseWeightEntries(t, ctx, session)
@@ -282,7 +291,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 		}
 	}
 	for _, date := range []string{"2026-12-28", "2026-12-27"} {
-		for _, tool := range []string{"get_daily_summary", "get_daily_hrv", "get_daily_heart_rate"} {
+		for _, tool := range []string{"get_daily_summary", "get_daily_hrv", "get_daily_heart_rate", "get_daily_spo2"} {
 			result, err := session.CallTool(ctx, &mcp.CallToolParams{
 				Name: tool, Arguments: map[string]any{"date": date},
 			})
@@ -318,7 +327,7 @@ func TestHTTPIntegration(t *testing.T) {
 	}
 	defer session.Close()
 	exerciseSession(t, ctx, session)
-	if reads.Load() != 38 { // Thirty ranges, four daily successes, three daily absences, one shared 429 cooldown.
+	if reads.Load() != 40 { // Thirty ranges, five daily successes, four daily absences, one shared 429 cooldown.
 		t.Fatalf("upstream reads=%d; cache or validation failed", reads.Load())
 	}
 }

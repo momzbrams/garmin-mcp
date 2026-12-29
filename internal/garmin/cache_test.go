@@ -18,7 +18,7 @@ import (
 
 func TestPersistentReadsSurviveRestart(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{"summary", "sleep", "range", "hrv", "body-battery", "weight", "vo2-max", "stress", "heart-rate"} {
+	for _, kind := range []string{"summary", "sleep", "range", "hrv", "body-battery", "weight", "vo2-max", "stress", "heart-rate", "spo2"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "cache")
 			var requests atomic.Int32
@@ -31,6 +31,8 @@ func TestPersistentReadsSurviveRestart(t *testing.T) {
 					fmt.Fprint(w, `[{"generic":{"calendarDate":"2026-12-01","vo2MaxValue":0,"vo2MaxPreciseValue":42.75,"userProfileId":123},"cycling":{"calendarDate":"2026-12-02","vo2MaxValue":50,"timestampGMT":123},"rowing":{"vo2MaxValue":38.5,"gps":{"latitude":45}},"unknown":{"displayName":"synthetic-private-name"}}]`)
 				} else if kind == "stress" {
 					fmt.Fprint(w, `[{"calendarDate":"2026-12-01","values":{"overallStressLevel":0,"highStressDuration":123.5,"latitude":45,"private":"synthetic-private-name","unknown":1},"gps":{"latitude":45},"userProfileId":123}]`)
+				} else if kind == "spo2" {
+					fmt.Fprint(w, `{"calendarDate":"2026-12-01","averageSpO2":97.25,"lowestSpO2":0,"latestSpO2":98,"spO2SingleValues":[[123,98]],"spO2SingleValuesDescriptorList":[{"key":"synthetic-private-name"}],"spO2HourlyAverages":[[123,98]],"spO2HourlyAveragesDescriptorList":[{"key":"synthetic-private-name"}],"monitoringEnvironmentValues":[[123,1]],"monitoringEnvironmentValuesDescriptorList":[{"key":"synthetic-private-name"}],"userProfilePK":123,"latestSpO2TimestampGMT":"synthetic-private-name","gps":{"latitude":45}}`)
 				} else if kind == "heart-rate" {
 					fmt.Fprint(w, `{"calendarDate":{"localDate":"2026-12-01","date":"synthetic-private-name"},"restingHeartRate":55,"minHeartRate":0,"maxHeartRate":180,"heartRateValues":[[123,55]],"abnormalHRValuesArray":[[123,180]],"heartRateValueDescriptors":[{"key":"synthetic-private-name"}],"userProfilePK":123,"startTimestampGMT":{"date":"synthetic-private-name"},"gps":{"latitude":45}}`)
 				} else if kind == "weight" {
@@ -53,6 +55,8 @@ func TestPersistentReadsSurviveRestart(t *testing.T) {
 					return c.VO2MaxSummaries(context.Background(), "2026-12-01", "2026-12-02")
 				case "stress":
 					return c.StressSummaries(context.Background(), "2026-12-01", "2026-12-02")
+				case "spo2":
+					return c.DailySpO2(context.Background(), "2026-12-01")
 				case "heart-rate":
 					return c.DailyHeartRate(context.Background(), "2026-12-01")
 				case "weight":
@@ -86,6 +90,11 @@ func TestPersistentReadsSurviveRestart(t *testing.T) {
 			case []StressSummary:
 				changedStress := 999.0
 				value[0].Values.OverallStressLevel = &changedStress
+			case *SpO2:
+				changedSpO2 := 999.0
+				value.AverageSpO2 = &changedSpO2
+				value.LowestSpO2 = &mutated
+				value.CalendarDate = "2026-12-02"
 			case *HeartRate:
 				value.RestingHeartRate = &mutated
 				value.CalendarDate.LocalDate = "2026-12-02"
@@ -133,7 +142,7 @@ func TestPersistentReadsSurviveRestart(t *testing.T) {
 			if (kind == "weight" || kind == "heart-rate") && bytes.Contains(body, []byte(`"date"`)) {
 				t.Fatal("weight epoch date was persisted")
 			}
-			for _, excluded := range []string{testAPIKey, "synthetic-signature", "latitude", "longitude", "coordinates", "userProfile", "synthetic-private-name", "unknown", "hrvReadings", "feedbackPhrase", "bodyBatteryActivityEvent", "timestampGMT", "heartRateValues", "abnormalHRValuesArray", "heartRateValueDescriptors", "startTimestampGMT"} {
+			for _, excluded := range []string{testAPIKey, "synthetic-signature", "latitude", "longitude", "coordinates", "userProfile", "synthetic-private-name", "unknown", "hrvReadings", "feedbackPhrase", "bodyBatteryActivityEvent", "timestampGMT", "heartRateValues", "abnormalHRValuesArray", "heartRateValueDescriptors", "startTimestampGMT", "spO2SingleValues", "spO2HourlyAverages", "monitoringEnvironment", "latestSpO2Timestamp"} {
 				if bytes.Contains(body, []byte(excluded)) || strings.Contains(files[0].Name(), excluded) {
 					t.Fatalf("forbidden field or credential %q was persisted", excluded)
 				}
