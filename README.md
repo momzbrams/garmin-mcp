@@ -340,6 +340,19 @@ A record must contain `hrvSummary.calendarDate` matching the requested date. Abs
 
 The other imports' owner/region/range isolation, single-process rule, plaintext retention requirements and no-TTL checkpoints also apply. Completed runs need no network; use a new private cache directory to refresh completed history. GPS, profiles, individual HRV readings, timestamps, status/feedback and unknown fields are excluded. No unit conversion or interpretation is added. Garmin's actual historical availability is unknown. To update selected HRV dates, use the incremental refresh above; the original import remains a historical snapshot.
 
+## Incremental Body Battery refresh
+
+```sh
+# Finish a matching -import-body-battery archive first.
+./garmin-mcp -refresh-body-battery -start-date=2024-01-01 -end-date=2024-12-31 -refresh-start-date=2024-12-25 -refresh-end-date=2025-01-07 -refresh-revision=1 -max-batches=5
+```
+
+This mode seeds a separate rolling catalog from a completed matching Body Battery archive in the same private cache. It rechecks only selected dates through the existing daily reports endpoint, in windows of at most 31 inclusive dates. Each run processes 1–20 windows (default 5), within total coverage of 3,660 inclusive dates from the source start and 4 MiB per checkpoint. Refresh dates may revisit history or extend beyond the source end, but cannot precede the source start. The source is unnecessary after catalog creation. Other import/refresh modes, HTTP transport and activity pagination/item flags are rejected; no MCP server starts.
+
+Start at revision 1, resume with identical revision and refresh bounds, and increment by exactly one after completion. Each revision has a separate window cache namespace, so fresh historical caches cannot hide corrections; reads from the same revision can be replayed after a failed checkpoint write. Completed current revisions return without network. New dates are added, corrected reports replace their entire filtered charge/drain record, and identical records count as unchanged. Dates must be present and inside the requested window; duplicate dates keep their first occurrence per revision. Missing dates and empty/204/null windows retain existing records and advance without inventing measurements or ending traversal early. Missing/null measurements remain distinct from zero; deletions and changes outside the selected dates are not inferred.
+
+Catalog, cursor, deduplication state and counters commit atomically after each window. Errors, cancellation and failed writes preserve committed progress; restart resumes without duplicate dates. Output contains only `revision`, `body_battery_count`, `added`, `updated`, `unchanged`, `processed_days` and `complete`. `Client.RefreshBodyBatteryHistory` returns the chronological catalog to Go callers. Existing private permissions, owner/region/source-range isolation, corruption checks, single-process rule, plaintext retention requirements and no-TTL checkpoints apply. Original imports and MCP reads remain unchanged. GPS, profiles, raw readings, timestamps, feedback, activity events and unknown fields remain excluded.
+
 ## Resumable Body Battery history import
 
 ```sh
@@ -350,7 +363,7 @@ With the same private Garmin environment and persistent cache, this mode reads t
 
 The archive retains only date, daily charged and drained values on Garmin's 0–100 scale. Dates are required, validated inside their window, deduplicated with first occurrence retained and sorted chronologically. Missing/null measurements remain distinct from zero. Empty/204/null windows advance the date cursor without fabricated records or premature completion. Each window atomically commits archive and cursor together; errors or cancellation preserve committed progress, and uncommitted windows can be replayed from the existing read cache without duplicates. `Client.ImportBodyBatteryHistory` returns the archive to Go callers; existing MCP reads are unchanged.
 
-The same private permissions, owner/region/range isolation, single-process rule, plaintext retention requirements and no-TTL checkpoints apply. Corrupt checkpoints fail explicitly; completed runs need no network. Use a new private cache directory to refresh completed history. GPS, profiles, interval readings, timestamps, feedback/events and unknown fields are excluded. Garmin's actual historical availability is unknown. Dedicated imports for other remaining health metrics and incremental refresh remain planned.
+The same private permissions, owner/region/range isolation, single-process rule, plaintext retention requirements and no-TTL checkpoints apply. Corrupt checkpoints fail explicitly; completed runs need no network. Use the incremental Body Battery refresh above to update selected dates in a separate catalog; this import remains a historical snapshot. GPS, profiles, interval readings, timestamps, feedback/events and unknown fields are excluded. Garmin's actual historical availability is unknown.
 
 ## Resumable stress history import
 

@@ -42,6 +42,7 @@ func run(ctx context.Context, args []string) error {
 	importWorkouts := flags.Bool("import-activity-workouts", false, "import workouts from a completed activity-range archive, then exit")
 	maxItems := flags.Int("max-items", 5, "maximum activity detail/workout reads this run (1-20)")
 	refreshActivities := flags.Bool("refresh-activities", false, "refresh a targeted activity date range in a separate rolling catalog, then exit")
+	refreshBodyBattery := flags.Bool("refresh-body-battery", false, "refresh targeted Body Battery dates in a separate rolling catalog, then exit")
 	refreshHRV := flags.Bool("refresh-hrv", false, "refresh targeted HRV dates in a separate rolling catalog, then exit")
 	refreshSummary := flags.Bool("refresh-daily-summary", false, "refresh targeted daily summaries in a separate rolling catalog, then exit")
 	refreshSleep := flags.Bool("refresh-sleep", false, "refresh targeted sleep dates in a separate rolling catalog, then exit")
@@ -79,10 +80,15 @@ func run(ctx context.Context, args []string) error {
 	if setFlags["max-items"] && !*importDetails && !*importWorkouts {
 		return errors.New("max-items requires an activity details or workouts import mode")
 	}
-	if !*refreshActivities && !*refreshSleep && !*refreshSummary && !*refreshHRV && (setFlags["refresh-start-date"] || setFlags["refresh-end-date"] || setFlags["refresh-revision"]) {
-		return errors.New("refresh arguments require refresh-activities, refresh-sleep, refresh-daily-summary or refresh-hrv")
+	if !*refreshActivities && !*refreshSleep && !*refreshSummary && !*refreshHRV && !*refreshBodyBattery && (setFlags["refresh-start-date"] || setFlags["refresh-end-date"] || setFlags["refresh-revision"]) {
+		return errors.New("refresh arguments require refresh-activities, refresh-sleep, refresh-daily-summary, refresh-hrv or refresh-body-battery")
 	}
-	if *refreshHRV {
+	if *refreshBodyBattery {
+		if *refreshHRV || *refreshSummary || *refreshSleep || *refreshActivities || *importDetails || *importWorkouts || *importActivities || *importActivityRange || *importSleep || *importSummary || *importHRV || *importBodyBattery || *importStress || *importHeartRate || *importSpO2 || *importWeight || *importVO2Max || *transport != "stdio" || setFlags["page-size"] || setFlags["max-pages"] || setFlags["max-items"] ||
+			(garmin.BodyBatteryRefreshQuery{StartDate: *startDate, EndDate: *endDate, RefreshStartDate: *refreshStart, RefreshEndDate: *refreshEnd, Revision: *refreshRevision, MaxBatches: *maxBatches}).Validate() != nil {
+			return errors.New("invalid Body Battery refresh arguments")
+		}
+	} else if *refreshHRV {
 		if *refreshSummary || *refreshSleep || *refreshActivities || *importDetails || *importWorkouts || *importActivities || *importActivityRange || *importSleep || *importSummary || *importHRV || *importBodyBattery || *importStress || *importHeartRate || *importSpO2 || *importWeight || *importVO2Max || *transport != "stdio" || setFlags["page-size"] || setFlags["max-pages"] || setFlags["max-items"] ||
 			(garmin.HRVRefreshQuery{StartDate: *startDate, EndDate: *endDate, RefreshStartDate: *refreshStart, RefreshEndDate: *refreshEnd, Revision: *refreshRevision, MaxBatches: *maxBatches}).Validate() != nil {
 			return errors.New("invalid HRV refresh arguments")
@@ -170,7 +176,7 @@ func run(ctx context.Context, args []string) error {
 			(garmin.ActivitySearch{StartDate: *startDate, EndDate: *endDate, Limit: *pageSize}).Validate() != nil {
 			return errors.New("invalid activity import arguments")
 		}
-	} else if !*importSleep && !*importSummary && !*importHRV && !*importBodyBattery && !*importStress && !*importHeartRate && !*importSpO2 && !*importWeight && !*importVO2Max && !*importActivityRange && !*importDetails && !*importWorkouts && !*refreshActivities && !*refreshSleep && !*refreshSummary && !*refreshHRV {
+	} else if !*importSleep && !*importSummary && !*importHRV && !*importBodyBattery && !*importStress && !*importHeartRate && !*importSpO2 && !*importWeight && !*importVO2Max && !*importActivityRange && !*importDetails && !*importWorkouts && !*refreshActivities && !*refreshSleep && !*refreshSummary && !*refreshHRV && !*refreshBodyBattery {
 		invalidImportFlag := false
 		flags.Visit(func(f *flag.Flag) {
 			switch f.Name {
@@ -214,6 +220,11 @@ func run(ctx context.Context, args []string) error {
 		return errors.New("invalid private Garmin configuration or unavailable cache")
 	}
 	defer client.Close()
+	if *refreshBodyBattery {
+		return runBodyBatteryRefresh(ctx, client, garmin.BodyBatteryRefreshQuery{
+			StartDate: *startDate, EndDate: *endDate, RefreshStartDate: *refreshStart, RefreshEndDate: *refreshEnd, Revision: *refreshRevision, MaxBatches: *maxBatches,
+		}, os.Stdout)
+	}
 	if *refreshHRV {
 		return runHRVRefresh(ctx, client, garmin.HRVRefreshQuery{
 			StartDate: *startDate, EndDate: *endDate, RefreshStartDate: *refreshStart, RefreshEndDate: *refreshEnd, Revision: *refreshRevision, MaxBatches: *maxBatches,
