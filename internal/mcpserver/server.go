@@ -17,6 +17,7 @@ import (
 type HealthReader interface {
 	DailySummary(context.Context, string) (*garmin.DailySummary, error)
 	DailySleep(context.Context, string) (*garmin.Sleep, error)
+	DailyHRV(context.Context, string) (*garmin.HRV, error)
 	SleepSummaries(context.Context, string, string) ([]garmin.Sleep, error)
 }
 
@@ -32,6 +33,11 @@ type DailyOutput struct {
 type SleepOutput struct {
 	Date string        `json:"date"`
 	Data *garmin.Sleep `json:"data"`
+}
+
+type HRVOutput struct {
+	Date string      `json:"date"`
+	Data *garmin.HRV `json:"data"`
 }
 
 type DateRangeInput struct {
@@ -87,6 +93,17 @@ func New(reader HealthReader) *mcp.Server {
 			data = []garmin.Sleep{}
 		}
 		return nil, SleepSummariesOutput{StartDate: input.StartDate, EndDate: input.EndDate, Data: data}, publicError(err)
+	})
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "get_daily_hrv",
+		Description: "Read selected Garmin overnight heart rate variability (HRV) summary measurements for one calendar date: weekly average, last-night average, highest five-minute average and numerical baseline. Values are returned as supplied by Garmin without conversion or medical interpretation. Missing measurements are unavailable, not zero. Uses the local cache when fresh; excludes profile identifiers, detailed readings, timestamps and feedback.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input DateInput) (*mcp.CallToolResult, HRVOutput, error) {
+		if !validDate(input.Date) {
+			return nil, HRVOutput{}, garmin.ErrInvalidDate
+		}
+		data, err := reader.DailyHRV(ctx, input.Date)
+		return nil, HRVOutput{Date: input.Date, Data: data}, publicError(err)
 	})
 	return server
 }

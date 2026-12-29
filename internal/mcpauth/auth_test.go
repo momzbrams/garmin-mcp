@@ -300,6 +300,10 @@ func (r *syntheticReader) DailySleep(context.Context, string) (*garmin.Sleep, er
 	r.calls.Add(1)
 	return &garmin.Sleep{CalendarDate: "2026-12-29"}, nil
 }
+func (r *syntheticReader) DailyHRV(context.Context, string) (*garmin.HRV, error) {
+	r.calls.Add(1)
+	return &garmin.HRV{Summary: &garmin.HRVSummary{CalendarDate: "2026-12-29"}}, nil
+}
 func (r *syntheticReader) SleepSummaries(context.Context, string, string) ([]garmin.Sleep, error) {
 	r.calls.Add(1)
 	return []garmin.Sleep{{CalendarDate: "2026-12-29"}}, nil
@@ -343,10 +347,10 @@ func TestAuthenticatedMCPIntegration(t *testing.T) {
 		t.Fatal("unexpected identity")
 	}
 	tools, err := session.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 3 {
+	if err != nil || len(tools.Tools) != 4 {
 		t.Fatal("tool discovery failed")
 	}
-	for _, name := range []string{"get_daily_summary", "get_daily_sleep"} {
+	for _, name := range []string{"get_daily_summary", "get_daily_sleep", "get_daily_hrv"} {
 		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: map[string]any{"date": "2026-12-29"}})
 		if err != nil || result.IsError {
 			t.Fatalf("authenticated invocation failed: %v", err)
@@ -358,7 +362,7 @@ func TestAuthenticatedMCPIntegration(t *testing.T) {
 	if err != nil || rangeResult.IsError {
 		t.Fatalf("authenticated range invocation failed: %v", err)
 	}
-	if reader.calls.Load() != 3 || issuer.calls.Load() < 5 {
+	if reader.calls.Load() != 4 || issuer.calls.Load() < 6 {
 		t.Fatal("missing per-request authorization or invocations")
 	}
 	body := `{"jsonrpc":"2.0","id":99,"method":"initialize","params":{"padding":"` + strings.Repeat("x", 65<<10) + `"}}`
@@ -373,7 +377,7 @@ func TestAuthenticatedMCPIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	oversizedResponse.Body.Close()
-	if oversizedResponse.StatusCode != http.StatusRequestEntityTooLarge || reader.calls.Load() != 3 {
+	if oversizedResponse.StatusCode != http.StatusRequestEntityTooLarge || reader.calls.Load() != 4 {
 		t.Fatal("oversized MCP request was not rejected before tool invocation")
 	}
 	response, err := httpServer.Client().Get(httpServer.URL + "/mcp")

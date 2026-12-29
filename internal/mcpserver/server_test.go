@@ -56,6 +56,12 @@ func fixtureClient(t *testing.T) (*garmin.Client, *atomic.Int64) {
 		if date == "" {
 			date = r.URL.Query().Get("startDate")
 		}
+		if strings.HasPrefix(r.URL.Path, "/hrv-service/hrv/") {
+			date = strings.TrimPrefix(r.URL.Path, "/hrv-service/hrv/")
+			if r.URL.RawQuery != "" {
+				t.Error("unexpected HRV query")
+			}
+		}
 		switch date {
 		case "2026-12-28":
 			w.WriteHeader(http.StatusNoContent)
@@ -88,6 +94,10 @@ func fixtureClient(t *testing.T) (*garmin.Client, *atomic.Int64) {
 				fmt.Fprint(w, "]")
 			}
 		default:
+			if strings.HasPrefix(r.URL.Path, "/hrv-service/hrv/") {
+				fmt.Fprintf(w, `{"hrvSummary":{"calendarDate":%q,"lastNightAvg":0,"weeklyAvg":42,"baseline":{"balancedLow":30,"balancedUpper":60},"feedbackPhrase":"private fixture"},"userProfilePk":123,"hrvReadings":[{"hrvValue":42}],"gps":{"latitude":45}}`, date)
+				return
+			}
 			t.Errorf("unexpected path %s", r.URL.Path)
 			w.WriteHeader(404)
 		}
@@ -121,7 +131,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Tools) != 3 {
+	if len(list.Tools) != 4 {
 		t.Fatalf("got %d tools", len(list.Tools))
 	}
 	found := map[string]bool{}
@@ -131,7 +141,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 			t.Fatalf("missing schemas/annotations for %s", tool.Name)
 		}
 	}
-	if !found["get_daily_summary"] || !found["get_daily_sleep"] || !found["get_sleep_summaries"] {
+	if !found["get_daily_summary"] || !found["get_daily_sleep"] || !found["get_sleep_summaries"] || !found["get_daily_hrv"] {
 		t.Fatalf("unexpected tools: %v", found)
 	}
 	for _, tc := range []struct {
@@ -164,6 +174,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 			}
 		}
 	}
+	exerciseDailyHRV(t, ctx, session)
 	exerciseSleepSummaries(t, ctx, session)
 	for _, args := range []map[string]any{
 		{}, {"date": "2026-02-30"}, {"date": "2026-12-29T00:00:00Z"}, {"date": 42},
@@ -174,15 +185,17 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 		}
 	}
 	for _, date := range []string{"2026-12-28", "2026-12-27"} {
-		result, err := session.CallTool(ctx, &mcp.CallToolParams{
-			Name: "get_daily_summary", Arguments: map[string]any{"date": date},
-		})
-		if err != nil || !result.IsError {
-			t.Fatalf("expected tool error for %s, got %+v %v", date, result, err)
-		}
-		body, _ := json.Marshal(result)
-		if strings.Contains(string(body), "private") || strings.Contains(string(body), "synthetic-key") {
-			t.Fatalf("sensitive error: %s", body)
+		for _, tool := range []string{"get_daily_summary", "get_daily_hrv"} {
+			result, err := session.CallTool(ctx, &mcp.CallToolParams{
+				Name: tool, Arguments: map[string]any{"date": date},
+			})
+			if err != nil || !result.IsError {
+				t.Fatalf("expected tool error for %s, got %+v %v", date, result, err)
+			}
+			body, _ := json.Marshal(result)
+			if strings.Contains(string(body), "private") || strings.Contains(string(body), "synthetic-key") {
+				t.Fatalf("sensitive error: %s", body)
+			}
 		}
 	}
 	if result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "unknown"}); err == nil && !result.IsError {
@@ -208,8 +221,41 @@ func TestHTTPIntegration(t *testing.T) {
 	}
 	defer session.Close()
 	exerciseSession(t, ctx, session)
-	if reads.Load() != 10 { // Six range reads + two daily reads, missing data and bounded 429.
+	if reads.Load() != 12 { // Six ranges, three daily successes, two daily absences, one shared 429 cooldown.
 		t.Fatalf("upstream reads=%d; cache or validation failed", reads.Load())
+	}
+}
+
+func exerciseDailyHRV(t *testing.T, ctx context.Context, session *mcp.ClientSession) {
+	t.Helper()
+	for range 2 {
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_daily_hrv", Arguments: map[string]any{"date": "2026-12-29"}})
+		if err != nil || result.IsError {
+			t.Fatalf("HRV call failed: %+v %v", result, err)
+		}
+		body, err := json.Marshal(result.StructuredContent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var output HRVOutput
+		if json.Unmarshal(body, &output) != nil || output.Date != "2026-12-29" || output.Data == nil || output.Data.Summary == nil {
+			t.Fatalf("unexpected HRV output: %s", body)
+		}
+		summary := output.Data.Summary
+		if summary.CalendarDate != output.Date || summary.LastNightAverage == nil || *summary.LastNightAverage != 0 || summary.WeeklyAverage == nil || *summary.WeeklyAverage != 42 || summary.LastNight5MinHigh != nil || summary.Baseline == nil || summary.Baseline.BalancedLow == nil || *summary.Baseline.BalancedLow != 30 {
+			t.Fatalf("HRV values lost: %s", body)
+		}
+		for _, excluded := range []string{"private", "gps", "latitude", "userProfile", "hrvReadings", "feedbackPhrase"} {
+			if strings.Contains(string(body), excluded) {
+				t.Fatalf("unfiltered HRV output: %s", body)
+			}
+		}
+	}
+	for _, args := range []map[string]any{{}, {"date": "2026-02-29"}, {"date": "../profile"}, {"date": 42}} {
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_daily_hrv", Arguments: args})
+		if err == nil && !result.IsError {
+			t.Fatalf("invalid HRV arguments accepted: %v", args)
+		}
 	}
 }
 
