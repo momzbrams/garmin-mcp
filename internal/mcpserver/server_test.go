@@ -57,6 +57,9 @@ func fixtureClient(t *testing.T) (*garmin.Client, *atomic.Int64) {
 			fmt.Fprint(w, `[{"key":"cycling","parent":null,"displayName":"private-name","gps":{"latitude":45}},{"key":"gravel_cycling","parent":"cycling","userProfileId":123},{"key":"running"}]`)
 			return
 		}
+		if serveWorkoutFixture(t, w, r) {
+			return
+		}
 		if serveDetailFixture(t, w, r) {
 			return
 		}
@@ -264,7 +267,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Tools) != 13 {
+	if len(list.Tools) != 14 {
 		t.Fatalf("got %d tools", len(list.Tools))
 	}
 	found := map[string]bool{}
@@ -274,7 +277,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 			t.Fatalf("missing schemas/annotations for %s", tool.Name)
 		}
 	}
-	if !found["get_daily_summary"] || !found["get_daily_sleep"] || !found["get_sleep_summaries"] || !found["get_daily_hrv"] || !found["get_body_battery_reports"] || !found["get_weight_entries"] || !found["get_vo2_max_summaries"] || !found["get_stress_summaries"] || !found["get_daily_heart_rate"] || !found["get_daily_spo2"] || !found["search_activities"] || !found["get_activity_details"] || !found["get_activity_types"] {
+	if !found["get_daily_summary"] || !found["get_daily_sleep"] || !found["get_sleep_summaries"] || !found["get_daily_hrv"] || !found["get_body_battery_reports"] || !found["get_weight_entries"] || !found["get_vo2_max_summaries"] || !found["get_stress_summaries"] || !found["get_daily_heart_rate"] || !found["get_daily_spo2"] || !found["search_activities"] || !found["get_activity_details"] || !found["get_activity_types"] || !found["get_activity_workouts"] {
 		t.Fatalf("unexpected tools: %v", found)
 	}
 	for _, tc := range []struct {
@@ -313,6 +316,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	exerciseSearchActivities(t, ctx, session)
 	exerciseActivityDetails(t, ctx, session)
 	exerciseActivityTypes(t, ctx, session)
+	exerciseActivityWorkouts(t, ctx, session)
 	exerciseSleepSummaries(t, ctx, session)
 	exerciseBodyBatteryReports(t, ctx, session)
 	exerciseWeightEntries(t, ctx, session)
@@ -356,6 +360,14 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	if strings.Contains(string(detailBody), "private") || strings.Contains(string(detailBody), "synthetic-key") {
 		t.Fatal("private detail error leaked")
 	}
+	workoutLimited, workoutErr := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_activity_workouts", Arguments: map[string]any{"activity_id": 429}})
+	if workoutErr != nil || !workoutLimited.IsError {
+		t.Fatal("expected workout rate limit error")
+	}
+	workoutBody, _ := json.Marshal(workoutLimited)
+	if strings.Contains(string(workoutBody), "private-workout") || strings.Contains(string(workoutBody), "synthetic-key") {
+		t.Fatal("workout error leaked private data")
+	}
 	if result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "unknown"}); err == nil && !result.IsError {
 		t.Fatal("unknown tool accepted")
 	}
@@ -379,7 +391,7 @@ func TestHTTPIntegration(t *testing.T) {
 	}
 	defer session.Close()
 	exerciseSession(t, ctx, session)
-	if reads.Load() != 59 { // Previous 58 reads plus one catalogue read; repetitions reuse cache.
+	if reads.Load() != 68 { // Previous 59 reads plus nine workout reads; repetitions reuse cache.
 		t.Fatalf("upstream reads=%d; cache or validation failed", reads.Load())
 	}
 }

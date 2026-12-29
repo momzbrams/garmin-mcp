@@ -26,6 +26,7 @@ type HealthReader interface {
 	VO2MaxSummaries(context.Context, string, string) ([]garmin.VO2MaxSummary, error)
 	StressSummaries(context.Context, string, string) ([]garmin.StressSummary, error)
 	ActivityDetails(context.Context, int64) (*garmin.ActivityDetails, error)
+	ActivityWorkouts(context.Context, int64) ([]garmin.ActivityWorkout, error)
 	ActivityTypes(context.Context) ([]garmin.SimpleActivityType, error)
 	SearchActivities(context.Context, garmin.ActivitySearch) ([]garmin.Activity, error)
 }
@@ -259,6 +260,7 @@ func New(reader HealthReader) *mcp.Server {
 	addActivitySearchTool(server, reader)
 	addActivityDetailsTool(server, reader)
 	addActivityTypesTool(server, reader)
+	addActivityWorkoutsTool(server, reader)
 	return server
 }
 

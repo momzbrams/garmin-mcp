@@ -20,6 +20,7 @@ This project is **not affiliated with, endorsed by, or sponsored by Garmin**. Ga
 - **Weight entries:** all weight and selected body composition measurements for up to 364 inclusive local calendar dates; multiple entries per day are preserved.
 - **VO2 max summaries:** numerical generic, cycling and rowing measurements over up to 31 inclusive dates (local request limit).
 - **Stress summaries:** daily overall stress levels and high, medium, low and rest durations in seconds over up to 28 inclusive calendar dates.
+- **Associated workouts:** structured steps and encoded training targets performed during an activity, without user names or notes.
 - **Activity types:** supported machine keys and parent relationships from the official system catalogue.
 - **Activity details:** selected activity and split measurements by activity ID, with a separate persistent cache.
 - **Activity search:** one page of selected training summaries over up to 366 inclusive local dates, with explicit offsets and page sizes.
@@ -47,6 +48,7 @@ This project is **not affiliated with, endorsed by, or sponsored by Garmin**. Ga
 - `search_activities`: one page of activity summaries for 1–366 inclusive local calendar dates.
 - `get_activity_details`: selected summary and split measurements by positive activity ID.
 - `get_activity_types`: supported activity type keys and their optional parents; no arguments.
+- `get_activity_workouts`: structured workouts performed during an activity, by positive activity ID.
 
 The daily tools require `{"date":"YYYY-MM-DD"}`. The range tools require `{"start_date":"2026-12-01","end_date":"2026-12-28"}` and return `{start_date, end_date, data: [...]}`. Reversed ranges, invalid dates, and ranges exceeding the tool limit (28 inclusive dates for stress, 31 for sleep/Body Battery/VO2 max, 364 for weight) are rejected before reading data. Split larger periods into separate requests; automatic historical imports are not implemented.
 
@@ -76,11 +78,15 @@ Summary and split local times use `YYYY-MM-DDTHH:mm:ss.fraction` with 1–9 frac
 
 `get_activity_types` accepts `{}` (or omitted arguments) and returns `{data: [{key, parent?}, ...]}` from `/activity-service/activity/activityTypes/simple`. Garmin's order and parent relationships are preserved; missing/null parents are omitted, missing keys remain unavailable, and a successful empty catalogue returns `data: []`. No numeric type IDs or relationships are inferred. Nonempty machine keys are locally limited to 64 lowercase ASCII letters, digits and underscores, starting with a letter; the response is limited to 1000 entries. Invalid or oversized catalogues are rejected rather than truncated. The separate persistent cache uses the recent TTL (15 minutes by default); missing/empty data use the existing missing-data TTL. GPS, profile information, display names, descriptions and unknown fields are excluded from responses and cache. Unexpected tool arguments are rejected before reading.
 
+`get_activity_workouts` accepts `{"activity_id":123}` and returns `{activity_id, data: [...]}` from `/activity-service/activity/{activityId}/workouts`. It retains workout `index`, `sport`, `multisportSet` and structured `steps` in Garmin's order. Each step may contain `stepIndex`, intensity, duration/target type and values, equipment/exercise codes, exercise weight and display-unit code. Missing/null values remain unavailable; zero is preserved. A successful empty array returns `data: []`; missing/empty step arrays are omitted. Names, notes, creation timestamps, manufacturer, coaching phrases, profiles, GPS and unknown fields are excluded from responses and cache. `exerciseName` is retained as a machine code, not a display name.
+
+Duration and target values retain Garmin's encodings: TIME uses seconds, DISTANCE meters and REPS counts; repeat instructions may use `durationValue` as a step index and `targetValue` as a repeat count or stopping threshold. Heart-rate targets may encode percentage of maximum heart rate or bpm + 100; power targets may encode percentage of FTP or watts + 1000. No conversion, repeat expansion or coaching is performed. `exerciseWeightValue` is kilograms regardless of `weightDisplayUnit`. Local safeguards allow 100 workouts, 1000 total steps, nonnegative int32 indices, `multisportSet` from 0 through 255, and nonempty machine codes up to 64 uppercase ASCII letters/digits/underscores starting with a letter. Oversized or invalid responses are rejected rather than truncated. The separate cache is keyed by activity ID and uses the recent TTL; empty/204/null responses use the missing-data TTL. HTTP 404 becomes a missing-data MCP error and is not cached.
+
 ### Planned
 
 | Area | Intended capability |
 | --- | --- |
-| Data coverage | HRV ranges and detailed readings; raw heart rate readings; raw SpO2 readings; associated activity workouts |
+| Data coverage | HRV ranges and detailed readings; raw heart rate readings; raw SpO2 readings |
 | Synchronization | Batched requests, automatic activity pagination, and resumable historical imports |
 | Insights | Daily, weekly, monthly, and yearly comparisons through read-only MCP tools |
 | Remote access | Real-provider and ChatGPT acceptance testing of the implemented OAuth resource server |
