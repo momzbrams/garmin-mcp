@@ -233,6 +233,19 @@ New IDs are appended; changed records replace their entire previous filtered sum
 
 Limits are 10,000 catalog activities, 10,000 raw rows per revision and 4 MiB per checkpoint. The same private permissions, owner/region/source-range/page-size isolation, single-process rule and plaintext retention requirements apply. Catalogs have no TTL; old page-cache files retain the existing retention rules. GPS, routes, profiles, names and free text remain excluded. Choose a recent overlapping range to detect newly recorded activities and corrections; changes outside that range, source deletions and skipped date gaps are not detected automatically. Health/detail/workout archives remain historical snapshots; they are not refreshed by this command.
 
+## Incremental activity details refresh
+
+```sh
+# Finish a matching -import-activity-details archive first.
+./garmin-mcp -refresh-activity-details -start-date=2024-01-01 -end-date=2024-12-31 -page-size=99 -activity-ids=123,124 -refresh-revision=1 -max-items=5
+```
+
+This mode seeds a separate rolling catalog from a completed matching details import. Source dates and page size identify that archive; they do not restrict the dates of explicitly selected activity IDs. Provide 1–10,000 unique positive int64 IDs, including any new activities to fetch. No activity search or historical pagination runs automatically. Each execution reads 1–20 IDs (default 5); the catalog is limited to 10,000 records and 4 MiB. Other import/refresh modes, HTTP transport, health batch/page budgets and refresh date flags are rejected; no MCP server starts.
+
+Start at revision 1, resume with identical IDs in the same order, then increment by exactly one after completion to refresh a new selection. Each revision has a separate per-ID cache namespace, bypassing fresh ordinary caches while allowing successful uncommitted reads to be replayed after a failed checkpoint write. The original source is unnecessary after catalog creation. New successful details are added, corrections replace the whole filtered detail, and identical details count as unchanged. An existing missing placeholder filled by a successful response counts as updated. HTTP 204/null/404 retains previous details, counts as missing for that revision, and creates no record for a new ID. A 404 may require another request after a failed checkpoint write. Deletions are not inferred.
+
+Catalog, cursor and counters commit atomically after each ID. Errors, cancellation, storage limits and failed writes preserve committed progress; restart resumes without duplicate records or repeated committed IDs. Completed current revisions need no network. Records are sorted by activity ID. Output includes only `revision`, `detail_count` (available catalog details), `added`, `updated`, `unchanged`, `missing_count` (absent reads in this revision), `processed_activities` and `total_activities` (selected IDs). `Client.RefreshActivityDetailsHistory` returns the catalog to Go callers. Missing/null measurements differ from zero; omitted detail fields replace previous values. Existing permissions, owner/region/source isolation, corruption checks, single-process rule, plaintext retention and no-TTL checkpoints apply. Original imports and MCP reads remain unchanged. GPS, profiles, routes, free text and unknown fields stay excluded.
+
 ## Resumable activity detail import
 
 ```sh
@@ -246,7 +259,7 @@ This mode requires the same private cache and a completed matching `-import-acti
 
 Each filtered detail and its cursor commit atomically. Errors, cancellation and storage failures preserve committed progress; an uncommitted cached detail can be replayed without duplicate records. Records retain their source ID even when Garmin omits it from the detail. HTTP 204/null/404 creates an explicit absent record (`data: null`) and advances; other errors stop the run. Missing/null measurements differ from zero. Empty completed sources finish without network. Output contains only `detail_count`, `missing_count`, `processed_activities`, `total_activities` and `complete`. `Client.ImportActivityDetailsHistory` returns the archive to Go callers; existing MCP reads are unchanged.
 
-Local bounds are 10,000 source IDs and 4 MiB per archive. Oversized details cannot advance the cursor; use smaller source date ranges. The same private permissions, owner/region/range/page-size isolation, single-process rule, plaintext retention requirements and no-TTL checkpoints apply. Corrupt sources/checkpoints and mismatched returned IDs fail explicitly. Completed imports need no network; use a new private cache directory and source import to refresh completed history. GPS, routes, profiles, devices, metadata, free text and unknown fields remain excluded. The workout importer below uses the same source independently. Activity-summary refresh is available below; this archive remains a historical snapshot.
+Local bounds are 10,000 source IDs and 4 MiB per archive. Oversized details cannot advance the cursor; use smaller source date ranges. The same private permissions, owner/region/range/page-size isolation, single-process rule, plaintext retention requirements and no-TTL checkpoints apply. Corrupt sources/checkpoints and mismatched returned IDs fail explicitly. Completed imports need no network; use the incremental activity details refresh above to update selected IDs in a separate catalog. GPS, routes, profiles, devices, metadata, free text and unknown fields remain excluded. The workout importer below uses the same source independently. Activity-summary refresh is available below; this archive remains a historical snapshot.
 
 ## Resumable activity workout import
 

@@ -42,6 +42,8 @@ func run(ctx context.Context, args []string) error {
 	importWorkouts := flags.Bool("import-activity-workouts", false, "import workouts from a completed activity-range archive, then exit")
 	maxItems := flags.Int("max-items", 5, "maximum activity detail/workout reads this run (1-20)")
 	refreshActivities := flags.Bool("refresh-activities", false, "refresh a targeted activity date range in a separate rolling catalog, then exit")
+	refreshDetails := flags.Bool("refresh-activity-details", false, "refresh explicit activity IDs in a separate details catalog, then exit")
+	activityIDs := flags.String("activity-ids", "", "comma-separated positive activity IDs for details refresh; retain order when resuming")
 	refreshVO2Max := flags.Bool("refresh-vo2-max", false, "refresh targeted VO2 max dates in a separate rolling catalog, then exit")
 	refreshWeight := flags.Bool("refresh-weight", false, "refresh targeted weight dates in a separate rolling catalog, then exit")
 	refreshSpO2 := flags.Bool("refresh-spo2", false, "refresh targeted SpO2 dates in a separate rolling catalog, then exit")
@@ -82,13 +84,27 @@ func run(ctx context.Context, args []string) error {
 	}
 	setFlags := make(map[string]bool)
 	flags.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
-	if setFlags["max-items"] && !*importDetails && !*importWorkouts {
+	if setFlags["max-items"] && !*importDetails && !*importWorkouts && !*refreshDetails {
 		return errors.New("max-items requires an activity details or workouts import mode")
 	}
-	if !*refreshActivities && !*refreshSleep && !*refreshSummary && !*refreshHRV && !*refreshBodyBattery && !*refreshStress && !*refreshHeartRate && !*refreshSpO2 && !*refreshWeight && !*refreshVO2Max && (setFlags["refresh-start-date"] || setFlags["refresh-end-date"] || setFlags["refresh-revision"]) {
-		return errors.New("refresh arguments require refresh-activities, refresh-sleep, refresh-daily-summary, refresh-hrv, refresh-body-battery, refresh-stress, refresh-heart-rate, refresh-spo2, refresh-weight or refresh-vo2-max")
+	if !*refreshActivities && !*refreshSleep && !*refreshSummary && !*refreshHRV && !*refreshBodyBattery && !*refreshStress && !*refreshHeartRate && !*refreshSpO2 && !*refreshWeight && !*refreshVO2Max && !*refreshDetails && (setFlags["refresh-start-date"] || setFlags["refresh-end-date"] || setFlags["refresh-revision"]) {
+		return errors.New("refresh arguments require refresh-activities, refresh-sleep, refresh-daily-summary, refresh-hrv, refresh-body-battery, refresh-stress, refresh-heart-rate, refresh-spo2, refresh-weight, refresh-vo2-max or refresh-activity-details")
 	}
-	if *refreshVO2Max {
+	if setFlags["activity-ids"] && !*refreshDetails {
+		return errors.New("activity-ids requires refresh-activity-details")
+	}
+	var detailRefreshIDs []int64
+	if *refreshDetails {
+		var err error
+		detailRefreshIDs, err = parseActivityRefreshIDs(*activityIDs)
+		if err != nil {
+			return errors.New("invalid activity details refresh arguments")
+		}
+		if *refreshVO2Max || *refreshWeight || *refreshSpO2 || *refreshHeartRate || *refreshStress || *refreshBodyBattery || *refreshHRV || *refreshSummary || *refreshSleep || *refreshActivities || *importDetails || *importWorkouts || *importActivities || *importActivityRange || *importSleep || *importSummary || *importHRV || *importBodyBattery || *importStress || *importHeartRate || *importSpO2 || *importWeight || *importVO2Max || *transport != "stdio" || setFlags["max-pages"] || setFlags["max-batches"] || setFlags["refresh-start-date"] || setFlags["refresh-end-date"] ||
+			(garmin.ActivityDetailsRefreshQuery{StartDate: *startDate, EndDate: *endDate, PageSize: *pageSize, RefreshIDs: detailRefreshIDs, Revision: *refreshRevision, MaxActivities: *maxItems}).Validate() != nil {
+			return errors.New("invalid activity details refresh arguments")
+		}
+	} else if *refreshVO2Max {
 		if *refreshWeight || *refreshSpO2 || *refreshHeartRate || *refreshStress || *refreshBodyBattery || *refreshHRV || *refreshSummary || *refreshSleep || *refreshActivities || *importDetails || *importWorkouts || *importActivities || *importActivityRange || *importSleep || *importSummary || *importHRV || *importBodyBattery || *importStress || *importHeartRate || *importSpO2 || *importWeight || *importVO2Max || *transport != "stdio" || setFlags["page-size"] || setFlags["max-pages"] || setFlags["max-items"] ||
 			(garmin.VO2MaxRefreshQuery{StartDate: *startDate, EndDate: *endDate, RefreshStartDate: *refreshStart, RefreshEndDate: *refreshEnd, Revision: *refreshRevision, MaxBatches: *maxBatches}).Validate() != nil {
 			return errors.New("invalid VO2 max refresh arguments")
@@ -206,7 +222,7 @@ func run(ctx context.Context, args []string) error {
 			(garmin.ActivitySearch{StartDate: *startDate, EndDate: *endDate, Limit: *pageSize}).Validate() != nil {
 			return errors.New("invalid activity import arguments")
 		}
-	} else if !*importSleep && !*importSummary && !*importHRV && !*importBodyBattery && !*importStress && !*importHeartRate && !*importSpO2 && !*importWeight && !*importVO2Max && !*importActivityRange && !*importDetails && !*importWorkouts && !*refreshActivities && !*refreshSleep && !*refreshSummary && !*refreshHRV && !*refreshBodyBattery && !*refreshStress && !*refreshHeartRate && !*refreshSpO2 && !*refreshWeight && !*refreshVO2Max {
+	} else if !*importSleep && !*importSummary && !*importHRV && !*importBodyBattery && !*importStress && !*importHeartRate && !*importSpO2 && !*importWeight && !*importVO2Max && !*importActivityRange && !*importDetails && !*importWorkouts && !*refreshActivities && !*refreshSleep && !*refreshSummary && !*refreshHRV && !*refreshBodyBattery && !*refreshStress && !*refreshHeartRate && !*refreshSpO2 && !*refreshWeight && !*refreshVO2Max && !*refreshDetails {
 		invalidImportFlag := false
 		flags.Visit(func(f *flag.Flag) {
 			switch f.Name {
@@ -250,6 +266,11 @@ func run(ctx context.Context, args []string) error {
 		return errors.New("invalid private Garmin configuration or unavailable cache")
 	}
 	defer client.Close()
+	if *refreshDetails {
+		return runActivityDetailsRefresh(ctx, client, garmin.ActivityDetailsRefreshQuery{
+			StartDate: *startDate, EndDate: *endDate, PageSize: *pageSize, RefreshIDs: detailRefreshIDs, Revision: *refreshRevision, MaxActivities: *maxItems,
+		}, os.Stdout)
+	}
 	if *refreshVO2Max {
 		return runVO2MaxRefresh(ctx, client, garmin.VO2MaxRefreshQuery{
 			StartDate: *startDate, EndDate: *endDate, RefreshStartDate: *refreshStart, RefreshEndDate: *refreshEnd, Revision: *refreshRevision, MaxBatches: *maxBatches,
