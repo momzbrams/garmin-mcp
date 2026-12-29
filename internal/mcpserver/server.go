@@ -21,6 +21,7 @@ type HealthReader interface {
 	SleepSummaries(context.Context, string, string) ([]garmin.Sleep, error)
 	BodyBatteryReports(context.Context, string, string) ([]garmin.BodyBatteryReport, error)
 	WeightEntries(context.Context, string, string) ([]garmin.WeightEntry, error)
+	VO2MaxSummaries(context.Context, string, string) ([]garmin.VO2MaxSummary, error)
 }
 
 type DateInput struct {
@@ -68,6 +69,12 @@ type WeightEntriesOutput struct {
 	StartDate string               `json:"start_date"`
 	EndDate   string               `json:"end_date"`
 	Data      []garmin.WeightEntry `json:"data"`
+}
+
+type VO2MaxSummariesOutput struct {
+	StartDate string                 `json:"start_date"`
+	EndDate   string                 `json:"end_date"`
+	Data      []garmin.VO2MaxSummary `json:"data"`
 }
 
 func New(reader HealthReader) *mcp.Server {
@@ -161,6 +168,25 @@ func New(reader HealthReader) *mcp.Server {
 			data = []garmin.WeightEntry{}
 		}
 		return nil, WeightEntriesOutput{StartDate: input.StartDate, EndDate: input.EndDate, Data: data}, publicError(err)
+	})
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "get_vo2_max_summaries",
+		Description: "Read Garmin daily VO2 max measurements grouped as generic, cycling and rowing for 1 to 31 inclusive calendar dates (local request limit). Values are returned without conversion or medical interpretation; units are unspecified in the pinned schema. Missing sports, measurements and dates are unavailable, not zero. Reuses the exact-range cache; excludes identifiers, timestamps and GPS. No timezone conversion.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input DateRangeInput) (*mcp.CallToolResult, VO2MaxSummariesOutput, error) {
+		if !validDate(input.StartDate) || !validDate(input.EndDate) {
+			return nil, VO2MaxSummariesOutput{}, garmin.ErrInvalidDate
+		}
+		start, _ := time.Parse(time.DateOnly, input.StartDate)
+		end, _ := time.Parse(time.DateOnly, input.EndDate)
+		if end.Before(start) || end.After(start.AddDate(0, 0, 30)) {
+			return nil, VO2MaxSummariesOutput{}, errors.New("VO2 max range must contain 1 to 31 inclusive calendar dates")
+		}
+		data, err := reader.VO2MaxSummaries(ctx, input.StartDate, input.EndDate)
+		if data == nil && err == nil {
+			data = []garmin.VO2MaxSummary{}
+		}
+		return nil, VO2MaxSummariesOutput{StartDate: input.StartDate, EndDate: input.EndDate, Data: data}, publicError(err)
 	})
 	return server
 }

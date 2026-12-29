@@ -18,6 +18,7 @@ This project is **not affiliated with, endorsed by, or sponsored by Garmin**. Ga
 - **Sleep measurements:** daily sleep and sleep summary ranges of up to 31 inclusive calendar dates, including sleep stages and selected overnight measurements.
 - **Body Battery reports:** daily charged and drained amounts for up to 31 inclusive calendar dates from the official reports endpoint.
 - **Weight entries:** all weight and selected body composition measurements for up to 364 inclusive local calendar dates; multiple entries per day are preserved.
+- **VO2 max summaries:** numerical generic, cycling and rowing measurements over up to 31 inclusive dates (local request limit).
 - **Daily HRV:** selected overnight summary measurements (weekly average, last-night average, highest five-minute average, and numerical baseline) from the official single-date HRV endpoint.
 - **Automatic token management:** API key exchange, an in-memory bearer token cache, proactive renewal, and one renewal after a rejected token.
 - **Bounded upstream requests:** serialized access, timeouts, cancellation, limited retries, and respect for upstream `Retry-After` cooldowns across operations.
@@ -33,8 +34,9 @@ This project is **not affiliated with, endorsed by, or sponsored by Garmin**. Ga
 - `get_sleep_summaries`: sleep measurements for 1–31 inclusive calendar dates.
 - `get_body_battery_reports`: daily Body Battery charged and drained amounts for 1–31 inclusive calendar dates.
 - `get_weight_entries`: weight and selected body composition measurements for 1–364 inclusive calendar dates.
+- `get_vo2_max_summaries`: VO2 max measurements by sport group for 1–31 inclusive calendar dates (local limit).
 
-The daily tools require `{"date":"YYYY-MM-DD"}`. The range tools require `{"start_date":"2026-12-01","end_date":"2026-12-31"}` and return `{start_date, end_date, data: [...]}`. Reversed ranges, invalid dates, and ranges exceeding the tool limit (31 inclusive dates for sleep/Body Battery, 364 for weight) are rejected before reading data. Split larger periods into separate requests; automatic historical imports are not implemented.
+The daily tools require `{"date":"YYYY-MM-DD"}`. The range tools require `{"start_date":"2026-12-01","end_date":"2026-12-31"}` and return `{start_date, end_date, data: [...]}`. Reversed ranges, invalid dates, and ranges exceeding the tool limit (31 inclusive dates for sleep/Body Battery/VO2 max, 364 for weight) are rejected before reading data. Split larger periods into separate requests; automatic historical imports are not implemented.
 
 All tools return structured JSON and text, reuse the existing client cache, are read-only, and exclude GPS. Calendar dates are passed through without timezone conversion. Missing fields are unavailable rather than zero; absent datasets and failed reads produce MCP tool errors. A successful empty range returns `data: []`; sparse ranges preserve only the returned days without filling gaps. Daily and range reads use separate cache entries; repeated exact ranges reuse their own fresh cache.
 
@@ -44,11 +46,13 @@ All tools return structured JSON and text, reuse the existing client cache, are 
 
 `get_weight_entries` returns `{start_date, end_date, data: [{calendarDate, weight, ...}]}` from the official all-entries endpoint. Weight is in kilograms. BMI, body fat, body water, bone/muscle mass, physique rating, visceral fat, metabolic age and weight delta are retained when present, without conversion or inferred units for fields whose units are unspecified in the schema. Multiple same-day entries retain their order; days without entries are not filled. Epoch dates (`date`), timestamps, identifiers, GPS and unknown fields are excluded from responses and persisted cache.
 
+`get_vo2_max_summaries` returns `{start_date, end_date, data: [{generic, cycling, rowing}]}` from the official daily maxmet endpoint. Each available group contains `calendarDate`, `vo2MaxValue` and `vo2MaxPreciseValue` when supplied. Missing/null groups are omitted, empty groups remain empty, and values are passed through without unit conversion or medical interpretation; the pinned schema does not specify units. All returned nested dates are checked against the request. Sport filtering is omitted to retrieve all available groups. The 31-date bound is local; Garmin's maximum window for this endpoint is undocumented. Identifiers, timestamps, GPS and unknown fields are excluded from responses and persisted cache.
+
 ### Planned
 
 | Area | Intended capability |
 | --- | --- |
-| Data coverage | HRV ranges and detailed readings; dedicated heart rate, SpO2, VO2 max, and activity endpoints |
+| Data coverage | HRV ranges and detailed readings; dedicated heart rate, SpO2, and activity endpoints |
 | Synchronization | Batched requests, paginated activities, and resumable historical imports |
 | Insights | Daily, weekly, monthly, and yearly comparisons through read-only MCP tools |
 | Remote access | Real-provider and ChatGPT acceptance testing of the implemented OAuth resource server |

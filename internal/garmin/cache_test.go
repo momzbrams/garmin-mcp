@@ -18,7 +18,7 @@ import (
 
 func TestPersistentReadsSurviveRestart(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{"summary", "sleep", "range", "hrv", "body-battery", "weight"} {
+	for _, kind := range []string{"summary", "sleep", "range", "hrv", "body-battery", "weight", "vo2-max"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "cache")
 			var requests atomic.Int32
@@ -27,6 +27,8 @@ func TestPersistentReadsSurviveRestart(t *testing.T) {
 				requests.Add(1)
 				if kind == "range" {
 					fmt.Fprintf(w, "[%s]", fixture)
+				} else if kind == "vo2-max" {
+					fmt.Fprint(w, `[{"generic":{"calendarDate":"2026-12-01","vo2MaxValue":0,"vo2MaxPreciseValue":42.75,"userProfileId":123},"cycling":{"calendarDate":"2026-12-02","vo2MaxValue":50,"timestampGMT":123},"rowing":{"vo2MaxValue":38.5,"gps":{"latitude":45}},"unknown":{"displayName":"synthetic-private-name"}}]`)
 				} else if kind == "weight" {
 					fmt.Fprint(w, `[{"calendarDate":"2026-12-01","weight":72.5,"bmi":0,"date":123,"timestampGMT":456,"gps":{"latitude":45},"userProfileId":123,"displayName":"synthetic-private-name"}]`)
 				} else if kind == "body-battery" {
@@ -43,6 +45,8 @@ func TestPersistentReadsSurviveRestart(t *testing.T) {
 					return c.DailySummary(context.Background(), "2026-12-01")
 				case "sleep":
 					return c.DailySleep(context.Background(), "2026-12-01")
+				case "vo2-max":
+					return c.VO2MaxSummaries(context.Background(), "2026-12-01", "2026-12-02")
 				case "weight":
 					return c.WeightEntries(context.Background(), "2026-12-01", "2026-12-02")
 				case "body-battery":
@@ -67,6 +71,10 @@ func TestPersistentReadsSurviveRestart(t *testing.T) {
 				value.SleepTimeSeconds = &mutated
 			case *HRV:
 				value.Summary.LastNightAverage = &mutated
+			case []VO2MaxSummary:
+				changedVO2 := 999.0
+				value[0].Generic.VO2MaxValue = &changedVO2
+				value[0].Cycling = nil
 			case []WeightEntry:
 				changedWeight := 999.0
 				value[0].Weight = &changedWeight
