@@ -290,6 +290,19 @@ New dates are added, corrected records replace their entire filtered daily measu
 
 Local limits are 3,660 dated records and 4 MiB per checkpoint. The same private permissions, owner/region/source-range isolation, single-process rule, plaintext retention requirements and no-TTL checkpoints apply. Corrupt sources/checkpoints fail explicitly. GPS, identifiers, profiles, timestamps, free text and unknown fields remain excluded. Dates outside the selected range, gaps between refresh ranges and source deletions are not inferred or reconciled automatically. Other health/detail/workout archive refresh remains planned.
 
+## Incremental daily-summary refresh
+
+```sh
+# Finish a matching -import-daily-summary archive first.
+./garmin-mcp -refresh-daily-summary -start-date=2024-01-01 -end-date=2024-12-31 -refresh-start-date=2024-12-25 -refresh-end-date=2025-01-07 -refresh-revision=1 -max-batches=5
+```
+
+This mode creates a separate rolling catalog from the completed daily-summary archive with the same source dates and private cache. It rechecks only selected dates using the existing flat daily endpoint, including steps and total/active/BMR calories. Each run processes 1–20 dates (default 5), with a total coverage limit of 3,660 inclusive dates from the source start and 4 MiB per checkpoint. Refresh dates may revisit history or extend past the source end, but cannot precede the source start. The source is unnecessary after catalog creation. Other import/refresh modes, HTTP transport and activity pagination/item flags are rejected; no MCP server starts.
+
+Start at revision 1, resume with identical revision and refresh bounds, then increment by exactly one after completion. Each revision uses a separate daily cache namespace to fetch corrections despite fresh historical caches; same-revision reads can be replayed after a failed write. A completed current revision returns without network. New dates are added, corrections replace entire filtered records, and identical records count as unchanged. Records require the requested calendar date. Empty/204/null responses retain previous records and advance without inventing measurements or stopping early; deletions and changes outside the selected dates are not inferred. Missing/null values remain distinct from zero.
+
+Catalog, cursor and counters commit atomically after each date. Errors, cancellation and failed writes preserve committed progress; restart resumes without duplicate dates. Output contains only `revision`, `summary_count`, `added`, `updated`, `unchanged`, `processed_days` and `complete`. `Client.RefreshDailySummaryHistory` returns the chronological catalog to Go callers. The existing private permissions, owner/region/source-range isolation, corruption checks, single-process rule, plaintext retention requirements and no-TTL checkpoints apply. Original archives and MCP reads are preserved. GPS, profiles, identifiers, timestamps, free text and unknown fields remain excluded.
+
 ## Resumable daily-summary history import
 
 ```sh
