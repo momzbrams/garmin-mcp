@@ -87,7 +87,7 @@ Duration and target values retain Garmin's encodings: TIME uses seconds, DISTANC
 | Area | Intended capability |
 | --- | --- |
 | Data coverage | MCP HRV range tools and detailed readings; raw heart rate readings; raw SpO2 readings |
-| Synchronization | Activity workout imports and incremental refresh |
+| Synchronization | Incremental refresh |
 | Insights | Daily, weekly, monthly, and yearly comparisons through read-only MCP tools |
 | Remote access | Real-provider and ChatGPT acceptance testing of the implemented OAuth resource server |
 | Self-hosting | Distroless Docker image, Coolify guidance, and an installation guide |
@@ -202,7 +202,7 @@ This mode imports activity summaries only and exits without starting MCP. Each r
 
 The importer follows short pages until an empty/204/null page. Cursor advancement counts raw rows; stored activities are deduplicated by positive activity ID, with the first occurrence retained. Missing IDs fail the page. After every page, the filtered archive and cursor are atomically saved together with owner/region/date/page-size isolation and private permissions. Restart resumes the next uncommitted page; a page already fetched before a failed checkpoint write can be replayed from the ordinary read cache. The internal Go method `Client.ImportActivityHistory` also returns the filtered archive for subsequent processing. Import archives are not yet consumed by MCP analysis tools.
 
-Local limits are 366 inclusive dates, 10,000 raw rows and 4 MiB of checkpoint data per import; exceeding a limit returns an error without advancing that page. Use smaller date ranges when needed. These are local safeguards, not Garmin guarantees. Pagination is not a snapshot: changes at Garmin can cause omissions despite ID deduplication. Prefer settled historical periods. Activity workout imports and incremental refresh are separate future steps. The multi-window importer below handles larger date ranges. Sleep, daily-summary, HRV, Body Battery, stress, heart rate, SpO2, weight and VO2 max imports are available separately below.
+Local limits are 366 inclusive dates, 10,000 raw rows and 4 MiB of checkpoint data per import; exceeding a limit returns an error without advancing that page. Use smaller date ranges when needed. These are local safeguards, not Garmin guarantees. Pagination is not a snapshot: changes at Garmin can cause omissions despite ID deduplication. Prefer settled historical periods. Incremental refresh is a separate future step. The multi-window importer below handles larger date ranges. Sleep, daily-summary, HRV, Body Battery, stress, heart rate, SpO2, weight and VO2 max imports are available separately below.
 
 Checkpoints have no TTL, so completed imports perform no network requests on rerun. To deliberately reimport a completed period, use a new private cache directory and retain the old archive until validation. Corrupt checkpoints fail explicitly rather than silently restarting; restore a trusted backup or use a new private directory. Use only one process with the import cache at a time, including during MCP operation; concurrent processes are not coordinated. Archives contain plaintext health data and inherit the cache's retention and host-permission requirements. No GPS, profiles or free text are stored.
 
@@ -216,7 +216,7 @@ This mode uses the existing private Garmin environment and persistent cache, spl
 
 The filtered archive, completed-window date cursor, current offset and total raw-row counter commit atomically after every page, including window transitions. Resume after errors, cancellation or failed storage does not repeat committed pages; an uncommitted cached page can be replayed safely. Positive activity IDs are required and deduplicated across the whole archive, retaining the first occurrence. Global local limits are 10,000 raw rows and 4 MiB per archive; exceeding either preserves the last checkpoint. `Client.ImportActivityRangeHistory` returns the archive to Go callers. Output contains only `activity_count`, `processed_days` (dates in completed windows), `next_start` (current window offset), `raw_rows` and `complete`; no MCP server starts.
 
-The same owner/region/range/page-size isolation, private plaintext storage, no-TTL checkpoints, single-process rule and retention requirements apply. Corrupt checkpoints fail explicitly. Completed imports need no network; use a new private cache directory to refresh completed history. Existing exact-page caching, bounded retries and privacy filtering are reused; GPS, owner profiles and text remain excluded. Pagination is not a Garmin snapshot: source changes may still cause omissions despite ID deduplication. The detail importer below consumes this completed archive. Workout imports and incremental refresh remain separate steps.
+The same owner/region/range/page-size isolation, private plaintext storage, no-TTL checkpoints, single-process rule and retention requirements apply. Corrupt checkpoints fail explicitly. Completed imports need no network; use a new private cache directory to refresh completed history. Existing exact-page caching, bounded retries and privacy filtering are reused; GPS, owner profiles and text remain excluded. Pagination is not a Garmin snapshot: source changes may still cause omissions despite ID deduplication. The detail importer below consumes this completed archive. Workout imports are available below; incremental refresh remains a separate step.
 
 ## Resumable activity detail import
 
@@ -227,11 +227,24 @@ The same owner/region/range/page-size isolation, private plaintext storage, no-T
 ./garmin-mcp -import-activity-details -start-date=2024-01-01 -end-date=2024-12-31 -page-size=99 -max-items=5
 ```
 
-This mode requires the same private cache and a completed matching `-import-activity-range` archive (same dates and page size). It never starts or repeats search pagination. On its first run, it freezes the validated unique activity IDs in a separate checkpoint. Each run reads 1–20 details (default 5), reusing the existing detail endpoint, cache and bounded retries. The source may be unavailable after that manifest is saved; resume uses the frozen IDs. The original single-window activity archive is not used as a source. This mode exits without starting MCP and cannot be combined with other import modes, HTTP transport, `-max-pages` or `-max-batches`. `-max-items` belongs to this detail-import mode.
+This mode requires the same private cache and a completed matching `-import-activity-range` archive (same dates and page size). It never starts or repeats search pagination. On its first run, it freezes the validated unique activity IDs in a separate checkpoint. Each run reads 1–20 details (default 5), reusing the existing detail endpoint, cache and bounded retries. The source may be unavailable after that manifest is saved; resume uses the frozen IDs. The original single-window activity archive is not used as a source. This mode exits without starting MCP and cannot be combined with other import modes, HTTP transport, `-max-pages` or `-max-batches`. `-max-items` is shared by the detail and workout import modes.
 
 Each filtered detail and its cursor commit atomically. Errors, cancellation and storage failures preserve committed progress; an uncommitted cached detail can be replayed without duplicate records. Records retain their source ID even when Garmin omits it from the detail. HTTP 204/null/404 creates an explicit absent record (`data: null`) and advances; other errors stop the run. Missing/null measurements differ from zero. Empty completed sources finish without network. Output contains only `detail_count`, `missing_count`, `processed_activities`, `total_activities` and `complete`. `Client.ImportActivityDetailsHistory` returns the archive to Go callers; existing MCP reads are unchanged.
 
-Local bounds are 10,000 source IDs and 4 MiB per archive. Oversized details cannot advance the cursor; use smaller source date ranges. The same private permissions, owner/region/range/page-size isolation, single-process rule, plaintext retention requirements and no-TTL checkpoints apply. Corrupt sources/checkpoints and mismatched returned IDs fail explicitly. Completed imports need no network; use a new private cache directory and source import to refresh completed history. GPS, routes, profiles, devices, metadata, free text and unknown fields remain excluded. Imports of workouts and incremental refresh remain planned.
+Local bounds are 10,000 source IDs and 4 MiB per archive. Oversized details cannot advance the cursor; use smaller source date ranges. The same private permissions, owner/region/range/page-size isolation, single-process rule, plaintext retention requirements and no-TTL checkpoints apply. Corrupt sources/checkpoints and mismatched returned IDs fail explicitly. Completed imports need no network; use a new private cache directory and source import to refresh completed history. GPS, routes, profiles, devices, metadata, free text and unknown fields remain excluded. The workout importer below uses the same source independently. Incremental refresh remains planned.
+
+## Resumable activity workout import
+
+```sh
+# Use the same completed activity-range archive as the detail importer.
+./garmin-mcp -import-activity-workouts -start-date=2024-01-01 -end-date=2024-12-31 -page-size=99 -max-items=5
+```
+
+This mode requires a completed matching `-import-activity-range` archive in the same private cache (same dates and page size). It reuses the source-ID loader and freezes a separate manifest before any workout read, without repeating pagination or requiring a detail import. Each run reads workouts for 1–20 activities (default 5); repeat until `complete: true`, changing the budget if needed. Other import modes, HTTP transport, `-max-pages` and `-max-batches` cannot be combined with this mode. No MCP server starts.
+
+Filtered workouts and the activity cursor commit atomically together. Errors, cancellation and failed writes preserve progress; uncommitted cached responses can be replayed without adding duplicate activity records. All workouts and steps within each response retain their original order, including repeated indices; encoded targets, durations and repeats are not expanded or converted. HTTP 204/null/404 is saved as `data: null`, distinct from a successful empty `data: []`. Missing/null numbers differ from zero. Output contains only `workout_count` (total retained workouts), `empty_count` (activities with successful empty lists), `missing_count`, `processed_activities`, `total_activities` and `complete`. `Client.ImportActivityWorkoutsHistory` returns the archive to Go callers; existing MCP reads are unchanged.
+
+The manifest remains sufficient if the source is later unavailable. Local bounds are 10,000 source IDs and 4 MiB per archive; the existing per-response bounds of 100 workouts and 1,000 steps apply. Oversized responses/archives fail without advancing the cursor. The same private permissions, owner/region/range/page-size isolation, single-process rule, plaintext retention requirements and no-TTL checkpoints apply. Corrupt sources/checkpoints fail explicitly; empty sources and completed imports need no network. Use a new private cache and source import to refresh completed history. Names, notes, creation times, manufacturers, coaching text, profiles, GPS and unknown fields remain excluded. Incremental refresh remains planned.
 
 ## Resumable sleep-history import
 
@@ -475,7 +488,7 @@ References: [official tunnel end-user guide](https://github.com/openai/tunnel-cl
 
 ## Limitations
 
-- **Incomplete product:** activity workout imports, incremental refresh, analyses, container/VPS acceptance, and ChatGPT integration remain to be completed.
+- **Incomplete product:** incremental refresh, analyses, container/VPS acceptance, and ChatGPT integration remain to be completed.
 - **Local validation only:** no authenticated Garmin test, China-region acceptance test, MCP Inspector session, or real ChatGPT acceptance test has been completed.
 - **API-dependent coverage:** Garmin may omit measurements or attributes shown in its app. Device support, available history, and API responses can vary. A complete history is not guaranteed.
 - **Rate limits:** Garmin does not publish a fixed numeric quota in its FAQ. Local pacing and retries cannot guarantee uninterrupted access.

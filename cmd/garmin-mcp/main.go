@@ -39,7 +39,8 @@ func run(ctx context.Context, args []string) error {
 	importActivities := flags.Bool("import-activities", false, "import one bounded batch of activity history, then exit")
 	importActivityRange := flags.Bool("import-activity-range", false, "import activity history across bounded date windows, then exit")
 	importDetails := flags.Bool("import-activity-details", false, "import details from a completed activity-range archive, then exit")
-	maxItems := flags.Int("max-items", 5, "maximum activity detail reads this run (1-20)")
+	importWorkouts := flags.Bool("import-activity-workouts", false, "import workouts from a completed activity-range archive, then exit")
+	maxItems := flags.Int("max-items", 5, "maximum activity detail/workout reads this run (1-20)")
 	importSleep := flags.Bool("import-sleep", false, "import bounded 31-date sleep history windows, then exit")
 	importSummary := flags.Bool("import-daily-summary", false, "import bounded daily summaries including steps and calories, then exit")
 	importHRV := flags.Bool("import-hrv", false, "import bounded daily HRV summaries and baselines, then exit")
@@ -68,10 +69,15 @@ func run(ctx context.Context, args []string) error {
 	}
 	setFlags := make(map[string]bool)
 	flags.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
-	if setFlags["max-items"] && !*importDetails {
-		return errors.New("max-items requires an activity details import mode")
+	if setFlags["max-items"] && !*importDetails && !*importWorkouts {
+		return errors.New("max-items requires an activity details or workouts import mode")
 	}
-	if *importDetails {
+	if *importWorkouts {
+		if *importDetails || *importActivities || *importActivityRange || *importSleep || *importSummary || *importHRV || *importBodyBattery || *importStress || *importHeartRate || *importSpO2 || *importWeight || *importVO2Max || *transport != "stdio" || setFlags["max-pages"] || setFlags["max-batches"] ||
+			(garmin.ActivityWorkoutsImportQuery{StartDate: *startDate, EndDate: *endDate, PageSize: *pageSize, MaxActivities: *maxItems}).Validate() != nil {
+			return errors.New("invalid activity workouts import arguments")
+		}
+	} else if *importDetails {
 		if *importActivities || *importActivityRange || *importSleep || *importSummary || *importHRV || *importBodyBattery || *importStress || *importHeartRate || *importSpO2 || *importWeight || *importVO2Max || *transport != "stdio" || setFlags["max-pages"] || setFlags["max-batches"] ||
 			(garmin.ActivityDetailsImportQuery{StartDate: *startDate, EndDate: *endDate, PageSize: *pageSize, MaxActivities: *maxItems}).Validate() != nil {
 			return errors.New("invalid activity details import arguments")
@@ -134,7 +140,7 @@ func run(ctx context.Context, args []string) error {
 			(garmin.ActivitySearch{StartDate: *startDate, EndDate: *endDate, Limit: *pageSize}).Validate() != nil {
 			return errors.New("invalid activity import arguments")
 		}
-	} else if !*importSleep && !*importSummary && !*importHRV && !*importBodyBattery && !*importStress && !*importHeartRate && !*importSpO2 && !*importWeight && !*importVO2Max && !*importActivityRange && !*importDetails {
+	} else if !*importSleep && !*importSummary && !*importHRV && !*importBodyBattery && !*importStress && !*importHeartRate && !*importSpO2 && !*importWeight && !*importVO2Max && !*importActivityRange && !*importDetails && !*importWorkouts {
 		invalidImportFlag := false
 		flags.Visit(func(f *flag.Flag) {
 			switch f.Name {
@@ -178,6 +184,11 @@ func run(ctx context.Context, args []string) error {
 		return errors.New("invalid private Garmin configuration or unavailable cache")
 	}
 	defer client.Close()
+	if *importWorkouts {
+		return runActivityWorkoutsImport(ctx, client, garmin.ActivityWorkoutsImportQuery{
+			StartDate: *startDate, EndDate: *endDate, PageSize: *pageSize, MaxActivities: *maxItems,
+		}, os.Stdout)
+	}
 	if *importDetails {
 		return runActivityDetailsImport(ctx, client, garmin.ActivityDetailsImportQuery{
 			StartDate: *startDate, EndDate: *endDate, PageSize: *pageSize, MaxActivities: *maxItems,
