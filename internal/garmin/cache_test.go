@@ -18,7 +18,7 @@ import (
 
 func TestPersistentReadsSurviveRestart(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{"summary", "sleep", "range", "hrv"} {
+	for _, kind := range []string{"summary", "sleep", "range", "hrv", "body-battery"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "cache")
 			var requests atomic.Int32
@@ -27,6 +27,8 @@ func TestPersistentReadsSurviveRestart(t *testing.T) {
 				requests.Add(1)
 				if kind == "range" {
 					fmt.Fprintf(w, "[%s]", fixture)
+				} else if kind == "body-battery" {
+					fmt.Fprint(w, `[{"date":"2026-12-01","charged":0,"drained":25,"gps":{"latitude":45},"bodyBatteryActivityEvent":[{"shortFeedback":"synthetic-private-name"}]}]`)
 				} else if kind == "hrv" {
 					fmt.Fprint(w, `{"hrvSummary":{"calendarDate":"2026-12-01","lastNightAvg":0,"weeklyAvg":42,"userProfilePk":123,"feedbackPhrase":"synthetic-private-name"},"userProfilePk":123,"hrvReadings":[{"hrvValue":42}]}`)
 				} else {
@@ -39,6 +41,8 @@ func TestPersistentReadsSurviveRestart(t *testing.T) {
 					return c.DailySummary(context.Background(), "2026-12-01")
 				case "sleep":
 					return c.DailySleep(context.Background(), "2026-12-01")
+				case "body-battery":
+					return c.BodyBatteryReports(context.Background(), "2026-12-01", "2026-12-02")
 				case "hrv":
 					return c.DailyHRV(context.Background(), "2026-12-01")
 				default:
@@ -59,6 +63,8 @@ func TestPersistentReadsSurviveRestart(t *testing.T) {
 				value.SleepTimeSeconds = &mutated
 			case *HRV:
 				value.Summary.LastNightAverage = &mutated
+			case []BodyBatteryReport:
+				value[0].Charged = &mutated
 			case []Sleep:
 				value[0].SleepTimeSeconds = &mutated
 			}
@@ -95,7 +101,7 @@ func TestPersistentReadsSurviveRestart(t *testing.T) {
 			if err != nil || !json.Valid(body) {
 				t.Fatal("committed record is not valid JSON")
 			}
-			for _, excluded := range []string{testAPIKey, "synthetic-signature", "latitude", "longitude", "coordinates", "userProfile", "synthetic-private-name", "unknown", "hrvReadings", "feedbackPhrase"} {
+			for _, excluded := range []string{testAPIKey, "synthetic-signature", "latitude", "longitude", "coordinates", "userProfile", "synthetic-private-name", "unknown", "hrvReadings", "feedbackPhrase", "bodyBatteryActivityEvent"} {
 				if bytes.Contains(body, []byte(excluded)) || strings.Contains(files[0].Name(), excluded) {
 					t.Fatalf("forbidden field or credential %q was persisted", excluded)
 				}

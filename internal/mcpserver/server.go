@@ -19,6 +19,7 @@ type HealthReader interface {
 	DailySleep(context.Context, string) (*garmin.Sleep, error)
 	DailyHRV(context.Context, string) (*garmin.HRV, error)
 	SleepSummaries(context.Context, string, string) ([]garmin.Sleep, error)
+	BodyBatteryReports(context.Context, string, string) ([]garmin.BodyBatteryReport, error)
 }
 
 type DateInput struct {
@@ -49,6 +50,12 @@ type SleepSummariesOutput struct {
 	StartDate string         `json:"start_date"`
 	EndDate   string         `json:"end_date"`
 	Data      []garmin.Sleep `json:"data"`
+}
+
+type BodyBatteryReportsOutput struct {
+	StartDate string                     `json:"start_date"`
+	EndDate   string                     `json:"end_date"`
+	Data      []garmin.BodyBatteryReport `json:"data"`
 }
 
 func New(reader HealthReader) *mcp.Server {
@@ -104,6 +111,25 @@ func New(reader HealthReader) *mcp.Server {
 		}
 		data, err := reader.DailyHRV(ctx, input.Date)
 		return nil, HRVOutput{Date: input.Date, Data: data}, publicError(err)
+	})
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "get_body_battery_reports",
+		Description: "Read Garmin daily Body Battery charged and drained amounts on the 0–100 Body Battery scale for 1 to 31 inclusive calendar dates. Missing measurements and absent days are unavailable, not zero. Reuses the exact-range cache when fresh; excludes raw readings, timestamps, feedback, activity events and GPS. No timezone conversion or medical interpretation.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input DateRangeInput) (*mcp.CallToolResult, BodyBatteryReportsOutput, error) {
+		if !validDate(input.StartDate) || !validDate(input.EndDate) {
+			return nil, BodyBatteryReportsOutput{}, garmin.ErrInvalidDate
+		}
+		start, _ := time.Parse(time.DateOnly, input.StartDate)
+		end, _ := time.Parse(time.DateOnly, input.EndDate)
+		if end.Before(start) || end.After(start.AddDate(0, 0, 30)) {
+			return nil, BodyBatteryReportsOutput{}, errors.New("Body Battery range must contain 1 to 31 inclusive calendar dates")
+		}
+		data, err := reader.BodyBatteryReports(ctx, input.StartDate, input.EndDate)
+		if data == nil && err == nil {
+			data = []garmin.BodyBatteryReport{}
+		}
+		return nil, BodyBatteryReportsOutput{StartDate: input.StartDate, EndDate: input.EndDate, Data: data}, publicError(err)
 	})
 	return server
 }

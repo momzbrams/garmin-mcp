@@ -16,6 +16,7 @@ This project is **not affiliated with, endorsed by, or sponsored by Garmin**. Ga
 
 - **Daily health summaries:** selected measurements for steps, calories, heart rate, stress, Body Battery, SpO2, and intensity minutes, when supplied by Garmin.
 - **Sleep measurements:** daily sleep and sleep summary ranges of up to 31 inclusive calendar dates, including sleep stages and selected overnight measurements.
+- **Body Battery reports:** daily charged and drained amounts for up to 31 inclusive calendar dates from the official reports endpoint.
 - **Daily HRV:** selected overnight summary measurements (weekly average, last-night average, highest five-minute average, and numerical baseline) from the official single-date HRV endpoint.
 - **Automatic token management:** API key exchange, an in-memory bearer token cache, proactive renewal, and one renewal after a rejected token.
 - **Bounded upstream requests:** serialized access, timeouts, cancellation, limited retries, and respect for upstream `Retry-After` cooldowns across operations.
@@ -29,18 +30,21 @@ This project is **not affiliated with, endorsed by, or sponsored by Garmin**. Ga
 - `get_daily_sleep`: sleep measurements for one date.
 - `get_daily_hrv`: selected HRV summary measurements for one date.
 - `get_sleep_summaries`: sleep measurements for 1–31 inclusive calendar dates.
+- `get_body_battery_reports`: daily Body Battery charged and drained amounts for 1–31 inclusive calendar dates.
 
-The daily tools require `{"date":"YYYY-MM-DD"}`. The range tool requires `{"start_date":"2026-12-01","end_date":"2026-12-31"}` and returns `{start_date, end_date, data: [...]}`. Reversed ranges, invalid dates, and ranges longer than 31 inclusive dates are rejected before reading data. Split larger periods into separate requests; automatic historical imports are not implemented.
+The daily tools require `{"date":"YYYY-MM-DD"}`. The range tools require `{"start_date":"2026-12-01","end_date":"2026-12-31"}` and returns `{start_date, end_date, data: [...]}`. Reversed ranges, invalid dates, and ranges longer than 31 inclusive dates are rejected before reading data. Split larger periods into separate requests; automatic historical imports are not implemented.
 
 All tools return structured JSON and text, reuse the existing client cache, are read-only, and exclude GPS. Calendar dates are passed through without timezone conversion. Missing fields are unavailable rather than zero; absent datasets and failed reads produce MCP tool errors. A successful empty range returns `data: []`; sparse ranges preserve only the returned days without filling gaps. Daily and range reads use separate cache entries; repeated exact ranges reuse their own fresh cache.
 
 `get_daily_hrv` returns `{date, data: {hrvSummary: {...}}}` using Garmin's numerical field names (`weeklyAvg`, `lastNightAvg`, `lastNight5MinHigh`, `baseline`). Measurements are passed through without unit conversion or medical interpretation; the pinned schema does not specify their units. Missing/null summaries are omitted, and a successful empty object remains empty. Individual readings, timestamps, profile identifiers, status and feedback text are excluded from both responses and persisted cache. Garmin's HTTP 204 response is a missing-data tool error, never a zero measurement.
 
+`get_body_battery_reports` returns `{start_date, end_date, data: [{date, charged, drained}]}`. Charged and drained amounts use Garmin's 0–100 Body Battery scale. Raw interval readings, timestamps, descriptors, feedback and activity events are excluded from responses and persisted cache. Optional upstream `chunks` is omitted because only daily totals are retained. This tool does not provide intraday levels or recovery interpretation.
+
 ### Planned
 
 | Area | Intended capability |
 | --- | --- |
-| Data coverage | HRV ranges and detailed readings; dedicated heart rate, SpO2, Body Battery, weight, VO2 max, and activity endpoints |
+| Data coverage | HRV ranges and detailed readings; dedicated heart rate, SpO2, weight, VO2 max, and activity endpoints |
 | Synchronization | Batched requests, paginated activities, and resumable historical imports |
 | Insights | Daily, weekly, monthly, and yearly comparisons through read-only MCP tools |
 | Remote access | Real-provider and ChatGPT acceptance testing of the implemented OAuth resource server |
