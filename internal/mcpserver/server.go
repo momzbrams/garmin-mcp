@@ -22,6 +22,7 @@ type HealthReader interface {
 	BodyBatteryReports(context.Context, string, string) ([]garmin.BodyBatteryReport, error)
 	WeightEntries(context.Context, string, string) ([]garmin.WeightEntry, error)
 	VO2MaxSummaries(context.Context, string, string) ([]garmin.VO2MaxSummary, error)
+	StressSummaries(context.Context, string, string) ([]garmin.StressSummary, error)
 }
 
 type DateInput struct {
@@ -75,6 +76,17 @@ type VO2MaxSummariesOutput struct {
 	StartDate string                 `json:"start_date"`
 	EndDate   string                 `json:"end_date"`
 	Data      []garmin.VO2MaxSummary `json:"data"`
+}
+
+type StressRangeInput struct {
+	StartDate string `json:"start_date" jsonschema:"First Garmin calendar date in YYYY-MM-DD format (inclusive); maximum 28 dates per request"`
+	EndDate   string `json:"end_date" jsonschema:"Last Garmin calendar date in YYYY-MM-DD format (inclusive); must not precede start_date"`
+}
+
+type StressSummariesOutput struct {
+	StartDate string                 `json:"start_date"`
+	EndDate   string                 `json:"end_date"`
+	Data      []garmin.StressSummary `json:"data"`
 }
 
 func New(reader HealthReader) *mcp.Server {
@@ -187,6 +199,25 @@ func New(reader HealthReader) *mcp.Server {
 			data = []garmin.VO2MaxSummary{}
 		}
 		return nil, VO2MaxSummariesOutput{StartDate: input.StartDate, EndDate: input.EndDate, Data: data}, publicError(err)
+	})
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "get_stress_summaries",
+		Description: "Read Garmin daily stress summaries for 1 to 28 inclusive calendar dates: overallStressLevel and high, medium, low and rest stress durations in seconds. Missing values and dates are unavailable, not zero. Values are returned without medical interpretation or timezone conversion. Reuses the exact-range cache; excludes arbitrary metric keys, identifiers and GPS.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input StressRangeInput) (*mcp.CallToolResult, StressSummariesOutput, error) {
+		if !validDate(input.StartDate) || !validDate(input.EndDate) {
+			return nil, StressSummariesOutput{}, garmin.ErrInvalidDate
+		}
+		start, _ := time.Parse(time.DateOnly, input.StartDate)
+		end, _ := time.Parse(time.DateOnly, input.EndDate)
+		if end.Before(start) || end.After(start.AddDate(0, 0, 27)) {
+			return nil, StressSummariesOutput{}, errors.New("stress range must contain 1 to 28 inclusive calendar dates")
+		}
+		data, err := reader.StressSummaries(ctx, input.StartDate, input.EndDate)
+		if data == nil && err == nil {
+			data = []garmin.StressSummary{}
+		}
+		return nil, StressSummariesOutput{StartDate: input.StartDate, EndDate: input.EndDate, Data: data}, publicError(err)
 	})
 	return server
 }

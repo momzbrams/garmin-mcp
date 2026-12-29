@@ -86,6 +86,30 @@ func fixtureClient(t *testing.T) (*garmin.Client, *atomic.Int64) {
 			}
 			return
 		}
+		if strings.HasPrefix(r.URL.Path, "/usersummary-service/stats/stress/daily/") {
+			parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/usersummary-service/stats/stress/daily/"), "/")
+			if len(parts) != 2 || r.URL.RawQuery != "" {
+				t.Error("incorrect stress request")
+				w.WriteHeader(400)
+				return
+			}
+			date = parts[0]
+			if date == "2026-12-28" {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			if date == "2026-11-01" {
+				fmt.Fprint(w, "[]")
+				return
+			}
+			fmt.Fprintf(w, `[{"calendarDate":%q,"values":{"overallStressLevel":0,"highStressDuration":123.5,"latitude":45,"private":"fixture"},"gps":{"longitude":-73},"userProfileId":123}`, date)
+			if date != parts[1] {
+				fmt.Fprintf(w, `,{"calendarDate":%q,"values":{"restStressDuration":456}}]`, parts[1])
+			} else {
+				fmt.Fprint(w, "]")
+			}
+			return
+		}
 		if strings.HasPrefix(r.URL.Path, "/weight-service/weight/all/") {
 			parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/weight-service/weight/all/"), "/")
 			if len(parts) != 2 || r.URL.RawQuery != "" {
@@ -194,7 +218,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Tools) != 7 {
+	if len(list.Tools) != 8 {
 		t.Fatalf("got %d tools", len(list.Tools))
 	}
 	found := map[string]bool{}
@@ -204,7 +228,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 			t.Fatalf("missing schemas/annotations for %s", tool.Name)
 		}
 	}
-	if !found["get_daily_summary"] || !found["get_daily_sleep"] || !found["get_sleep_summaries"] || !found["get_daily_hrv"] || !found["get_body_battery_reports"] || !found["get_weight_entries"] || !found["get_vo2_max_summaries"] {
+	if !found["get_daily_summary"] || !found["get_daily_sleep"] || !found["get_sleep_summaries"] || !found["get_daily_hrv"] || !found["get_body_battery_reports"] || !found["get_weight_entries"] || !found["get_vo2_max_summaries"] || !found["get_stress_summaries"] {
 		t.Fatalf("unexpected tools: %v", found)
 	}
 	for _, tc := range []struct {
@@ -242,6 +266,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	exerciseBodyBatteryReports(t, ctx, session)
 	exerciseWeightEntries(t, ctx, session)
 	exerciseVO2MaxSummaries(t, ctx, session)
+	exerciseStressSummaries(t, ctx, session)
 	for _, args := range []map[string]any{
 		{}, {"date": "2026-02-30"}, {"date": "2026-12-29T00:00:00Z"}, {"date": 42},
 	} {
@@ -287,7 +312,7 @@ func TestHTTPIntegration(t *testing.T) {
 	}
 	defer session.Close()
 	exerciseSession(t, ctx, session)
-	if reads.Load() != 30 { // Twenty-four ranges, three daily successes, two daily absences, one shared 429 cooldown.
+	if reads.Load() != 36 { // Thirty ranges, three daily successes, two daily absences, one shared 429 cooldown.
 		t.Fatalf("upstream reads=%d; cache or validation failed", reads.Load())
 	}
 }
