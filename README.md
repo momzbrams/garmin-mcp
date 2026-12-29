@@ -4,7 +4,7 @@
 
 Garmin MCP is an independent, MIT-licensed project building a read-only [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for the **official Garmin Connect Personal API**. Its goal is to help you explore your own health, sleep, recovery, and training data through ChatGPT while keeping Garmin credentials on your own server.
 
-**Early development:** the internal Go client is implemented and tested against local HTTP fixtures. There is no runnable MCP server, Docker image, or ChatGPT connection yet. This repository is currently suitable for development and review; it is not ready for personal health data or production use.
+**Early development:** the Go client, persistent cache, and runnable MCP server are validated with local synthetic fixtures. STDIO and local Streamable HTTP expose daily health and sleep tools. Remote authentication, Docker packaging, and a real ChatGPT connection remain unvalidated; this revision is for local development, not production.
 
 This project is **not affiliated with, endorsed by, or sponsored by Garmin**. Garmin and related product names belong to their respective owners.
 
@@ -22,6 +22,13 @@ This project is **not affiliated with, endorsed by, or sponsored by Garmin**. Ga
 - **Optional persistent JSON cache:** filtered measurements survive restarts, with separate freshness periods for recent, historical, and missing/empty data. Fresh hits avoid both Garmin data requests and token exchanges.
 - **Restricted network destinations:** official global and China Personal API hosts only; redirects are refused.
 
+### Available MCP tools
+
+- `get_daily_summary`: selected health measurements for one date.
+- `get_daily_sleep`: sleep measurements for one date.
+
+Both require `{"date":"YYYY-MM-DD"}`, return structured JSON and text, and reuse the existing client cache. Calendar dates are passed through without timezone conversion. Missing fields are unavailable rather than zero; absent datasets and failed reads produce MCP tool errors. Both tools are read-only and exclude GPS.
+
 ### Planned
 
 | Area | Intended capability |
@@ -29,7 +36,6 @@ This project is **not affiliated with, endorsed by, or sponsored by Garmin**. Ga
 | Data coverage | Dedicated HRV, heart rate, SpO2, Body Battery, weight, VO2 max, and activity endpoints |
 | Synchronization | Batched requests, paginated activities, and resumable historical imports |
 | Insights | Daily, weekly, monthly, and yearly comparisons through read-only MCP tools |
-| MCP transport | STDIO and Streamable HTTP using the official Go MCP SDK |
 | Remote access | Authentication compatible with ChatGPT, separate from Garmin credentials |
 | Self-hosting | Distroless Docker image, Coolify guidance, and an installation guide |
 
@@ -40,6 +46,9 @@ These are roadmap items, not features available in this revision. No writes to G
 The implemented foundation is deliberately small:
 
 ```text
+MCP client → STDIO or local Streamable HTTP → read-only daily tools
+        │
+        ▼
 Internal Go client
   ├── explicit health and sleep measurement models
   ├── optional persistent JSON cache
@@ -145,15 +154,39 @@ go test -race ./...
 
 Tests use local `httptest` servers, synthetic credentials, and synthetic measurements. They do not read Garmin secrets from the environment or contact Garmin. Passing these checks does not establish real-account or ChatGPT compatibility.
 
+## Running the local MCP server
+
+Build the executable:
+
+```sh
+go build -o bin/garmin-mcp ./cmd/garmin-mcp
+```
+
+Configure `GARMIN_API_KEY` privately in the launching process environment, using your host's secret management. Never supply it in command arguments, connection URLs, chat, Telegram, or tracked configuration. Optional `GARMIN_REGION` accepts `global` (default) or `china`; `GARMIN_CACHE_DIR` enables the existing persistent cache and must point to a private directory outside Git. No credentials are needed for tests.
+
+STDIO is the default. Configure a local MCP client to launch `bin/garmin-mcp` with the private environment inherited from its host:
+
+```sh
+./bin/garmin-mcp
+```
+
+For local Streamable HTTP:
+
+```sh
+./bin/garmin-mcp -transport=http -listen=127.0.0.1:8080
+```
+
+The MCP endpoint is `http://127.0.0.1:8080/mcp`. This mode is stateless and requires a literal loopback IP for the listener; browser requests with a foreign Origin or Host are rejected. It has **no remote authentication**. Do not publish it through a proxy or tunnel. STDIO reserves stdout for MCP messages; startup failures go to stderr. SIGINT/SIGTERM stop the server.
+
 ## Docker installation
 
-**Not available in this revision.** The repository does not yet contain a Dockerfile, Compose configuration, published container image, or executable server. There is currently no supported `docker run` or `docker compose up` installation path.
+**Not available in this revision.** The repository does not yet contain a Dockerfile, Compose configuration, or published container image. There is currently no supported `docker run` or `docker compose up` installation path.
 
 The planned distribution is a distroless Go container with a persistent JSON data volume, privately supplied Garmin credentials, and an authenticated MCP endpoint behind HTTPS. Docker and optional Coolify instructions will be added alongside the working deployment artifacts and their validation. Until then, use the local development checks above to evaluate the implemented client.
 
 ## Connecting ChatGPT
 
-**Not available in this revision.** There is no MCP endpoint or tool list to add to ChatGPT, and no end-to-end connection has been tested.
+**Not available in this revision.** The local MCP endpoint and two tools are implemented, but remote authentication and an end-to-end ChatGPT connection have not been validated.
 
 The intended connection uses Streamable HTTP over HTTPS, with access restricted to the installation owner. Garmin authentication and MCP authentication are separate: a Garmin Personal API key is not a ChatGPT login credential and must never be entered into a conversation or an MCP connection URL.
 
@@ -161,7 +194,7 @@ Once the authenticated server exists, the connection guide will cover endpoint v
 
 ## Limitations
 
-- **Incomplete product:** batched synchronization, historical import, analyses, MCP transports, remote authentication, Docker packaging, and ChatGPT integration remain to be built.
+- **Incomplete product:** batched synchronization, historical import, analyses, remote authentication, Docker packaging, and ChatGPT integration remain to be built.
 - **Local validation only:** no authenticated Garmin test, China-region acceptance test, MCP Inspector session, or real ChatGPT acceptance test has been completed.
 - **API-dependent coverage:** Garmin may omit measurements or attributes shown in its app. Device support, available history, and API responses can vary. A complete history is not guaranteed.
 - **Rate limits:** Garmin does not publish a fixed numeric quota in its FAQ. Local pacing and retries cannot guarantee uninterrupted access.

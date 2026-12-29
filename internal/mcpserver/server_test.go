@@ -1,0 +1,251 @@
+package mcpserver
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/momzbrams/garmin-mcp/internal/garmin"
+)
+
+type fixtureTransport struct {
+	base   http.RoundTripper
+	target *url.URL
+}
+
+func (rt fixtureTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Host != "personal.connectapi.garmin.com" {
+		return nil, errors.New("unexpected network destination")
+	}
+	copy := req.Clone(req.Context())
+	copy.URL.Scheme, copy.URL.Host = rt.target.Scheme, rt.target.Host
+	return rt.base.RoundTrip(copy)
+}
+
+// Use the real Garmin client and cache, redirecting only the transport in tests.
+// No production endpoint override or test credential is added to the executable.
+func fixtureClient(t *testing.T) (*garmin.Client, *atomic.Int64) {
+	t.Helper()
+	var reads atomic.Int64
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			if r.Header.Get("Authorization") != "ApiKey synthetic-key" {
+				t.Error("unexpected synthetic authentication")
+			}
+			payload := fmt.Sprintf(`{"exp":%d}`, time.Now().Add(time.Hour).Unix())
+			fmt.Fprint(w, "e30."+base64.RawURLEncoding.EncodeToString([]byte(payload))+".fixture")
+			return
+		}
+		reads.Add(1)
+		date := r.URL.Query().Get("calendarDate")
+		if date == "" {
+			date = r.URL.Query().Get("date")
+		}
+		switch date {
+		case "2026-12-28":
+			w.WriteHeader(http.StatusNoContent)
+			return
+		case "2026-12-27":
+			w.Header().Set("Retry-After", "999")
+			w.WriteHeader(http.StatusTooManyRequests)
+			fmt.Fprint(w, "private upstream body")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/usersummary-service/usersummary/daily":
+			fmt.Fprintf(w, `{"calendarDate":%q,"totalSteps":4321,"latitude":45,"displayName":"private fixture"}`, date)
+		case "/sleep-service/sleep/dailySleep":
+			fmt.Fprintf(w, `{"calendarDate":%q,"sleepTimeSeconds":28800,"gps":{"longitude":-73}}`, date)
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+			w.WriteHeader(404)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	target, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := http.DefaultTransport
+	http.DefaultTransport = fixtureTransport{base: original, target: target}
+	t.Cleanup(func() { http.DefaultTransport = original })
+	client, err := garmin.NewClient(garmin.Config{
+		APIKey: "synthetic-key", CacheDir: t.TempDir(),
+		MinInterval: time.Nanosecond, OperationTimeout: 2 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.Close() })
+	return client, &reads
+}
+
+func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSession) {
+	t.Helper()
+	init := session.InitializeResult()
+	if init == nil || init.ServerInfo.Name != "garmin-mcp" || init.ProtocolVersion == "" || init.Capabilities.Tools == nil {
+		t.Fatalf("missing initialized server identity or capabilities: %+v", init)
+	}
+	list, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Tools) != 2 {
+		t.Fatalf("got %d tools", len(list.Tools))
+	}
+	found := map[string]bool{}
+	for _, tool := range list.Tools {
+		found[tool.Name] = true
+		if tool.InputSchema == nil || tool.OutputSchema == nil || tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
+			t.Fatalf("missing schemas/annotations for %s", tool.Name)
+		}
+	}
+	if !found["get_daily_summary"] || !found["get_daily_sleep"] {
+		t.Fatalf("unexpected tools: %v", found)
+	}
+	for _, tc := range []struct {
+		tool, field string
+		value       int
+	}{
+		{"get_daily_summary", "totalSteps", 4321},
+		{"get_daily_sleep", "sleepTimeSeconds", 28800},
+	} {
+		for range 2 { // Second invocation must reuse the persistent cache.
+			result, err := session.CallTool(ctx, &mcp.CallToolParams{
+				Name: tc.tool, Arguments: map[string]any{"date": "2026-12-29"},
+			})
+			if err != nil || result.IsError {
+				t.Fatalf("call %s: result=%+v err=%v", tc.tool, result, err)
+			}
+			body, err := json.Marshal(result.StructuredContent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var output struct {
+				Date string         `json:"date"`
+				Data map[string]any `json:"data"`
+			}
+			if json.Unmarshal(body, &output) != nil || output.Date != "2026-12-29" || output.Data[tc.field] != float64(tc.value) {
+				t.Fatalf("unexpected structured output: %s", body)
+			}
+			if strings.Contains(string(body), "latitude") || strings.Contains(string(body), "gps") || strings.Contains(string(body), "private") {
+				t.Fatalf("unfiltered output: %s", body)
+			}
+		}
+	}
+	for _, args := range []map[string]any{
+		{}, {"date": "2026-02-30"}, {"date": "2026-12-29T00:00:00Z"}, {"date": 42},
+	} {
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_daily_summary", Arguments: args})
+		if err == nil && !result.IsError {
+			t.Fatalf("invalid arguments accepted: %v", args)
+		}
+	}
+	for _, date := range []string{"2026-12-28", "2026-12-27"} {
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{
+			Name: "get_daily_summary", Arguments: map[string]any{"date": date},
+		})
+		if err != nil || !result.IsError {
+			t.Fatalf("expected tool error for %s, got %+v %v", date, result, err)
+		}
+		body, _ := json.Marshal(result)
+		if strings.Contains(string(body), "private") || strings.Contains(string(body), "synthetic-key") {
+			t.Fatalf("sensitive error: %s", body)
+		}
+	}
+	if result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "unknown"}); err == nil && !result.IsError {
+		t.Fatal("unknown tool accepted")
+	}
+}
+
+func TestHTTPIntegration(t *testing.T) {
+	reader, reads := fixtureClient(t)
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", LocalHTTPHandler(New(reader)))
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	client := mcp.NewClient(&mcp.Implementation{Name: "integration", Version: "1"}, nil)
+	// Do not redirect MCP HTTP requests via the Garmin-only fixture transport.
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint: server.URL + "/mcp", HTTPClient: &http.Client{Transport: http.DefaultTransport.(fixtureTransport).base},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	exerciseSession(t, ctx, session)
+	if reads.Load() != 4 { // Two successful reads, missing data, one bounded 429.
+		t.Fatalf("upstream reads=%d; cache or validation failed", reads.Load())
+	}
+}
+
+func TestSTDIOIntegration(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestSTDIOHelper$")
+	cmd.Env = append(os.Environ(), "GARMIN_MCP_STDIO_HELPER=1")
+	cmd.Stderr = os.Stderr
+	client := mcp.NewClient(&mcp.Implementation{Name: "integration", Version: "1"}, nil)
+	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	exerciseSession(t, ctx, session)
+}
+
+func TestSTDIOHelper(t *testing.T) {
+	if os.Getenv("GARMIN_MCP_STDIO_HELPER") != "1" {
+		return
+	}
+	reader, _ := fixtureClient(t)
+	if err := New(reader).Run(context.Background(), &mcp.StdioTransport{}); err != nil {
+		t.Fatal("STDIO server failed")
+	}
+}
+
+func TestLocalHTTPGuards(t *testing.T) {
+	handler := LocalHTTPHandler(New(nil)) // Rejected requests cannot reach tools.
+	for _, tc := range []struct{ host, origin string }{
+		{"attacker.example", ""},
+		{"127.0.0.1:8080", "https://attacker.example"},
+		{"localhost:8080", "null"},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "http://"+tc.host+"/mcp", strings.NewReader("{}"))
+		req.Header.Set("Origin", tc.origin)
+		result := httptest.NewRecorder()
+		handler.ServeHTTP(result, req)
+		if result.Code != http.StatusForbidden {
+			t.Fatalf("%+v: got %d", tc, result.Code)
+		}
+	}
+}
+
+func TestPublicError(t *testing.T) {
+	for _, err := range []error{
+		garmin.ErrNoData, garmin.ErrCacheIO, garmin.ErrCacheUnsafe,
+		context.Canceled, context.DeadlineExceeded,
+		&garmin.HTTPError{StatusCode: 401}, &garmin.HTTPError{StatusCode: 403},
+		&garmin.HTTPError{StatusCode: 500}, errors.New("private secret URL"),
+	} {
+		result := publicError(err)
+		if result == nil || strings.Contains(result.Error(), "private secret") {
+			t.Fatalf("unsafe error for %T", err)
+		}
+	}
+}
