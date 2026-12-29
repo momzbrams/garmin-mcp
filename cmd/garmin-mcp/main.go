@@ -37,6 +37,8 @@ func run(ctx context.Context, args []string) error {
 	transport := flags.String("transport", "stdio", "stdio or http")
 	listen := flags.String("listen", "127.0.0.1:8080", "HTTP bind IP and port; remote requires OAuth configuration")
 	importActivities := flags.Bool("import-activities", false, "import one bounded batch of activity history, then exit")
+	importSleep := flags.Bool("import-sleep", false, "import bounded 31-date sleep history windows, then exit")
+	maxBatches := flags.Int("max-batches", 5, "maximum sleep import windows this run (1-20)")
 	startDate := flags.String("start-date", "", "inclusive import start date (YYYY-MM-DD)")
 	endDate := flags.String("end-date", "", "inclusive import end date (YYYY-MM-DD)")
 	pageSize := flags.Int("page-size", 99, "import page size (1-99); keep unchanged when resuming")
@@ -53,12 +55,22 @@ func run(ctx context.Context, args []string) error {
 	if *transport != "stdio" && *transport != "http" {
 		return errors.New("transport must be stdio or http")
 	}
+	setFlags := make(map[string]bool)
+	flags.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
+	if *importSleep {
+		if *importActivities || *transport != "stdio" || setFlags["page-size"] || setFlags["max-pages"] ||
+			(garmin.SleepImportQuery{StartDate: *startDate, EndDate: *endDate, MaxBatches: *maxBatches}).Validate() != nil {
+			return errors.New("invalid sleep import arguments")
+		}
+	} else if setFlags["max-batches"] {
+		return errors.New("max-batches requires -import-sleep")
+	}
 	if *importActivities {
 		if *transport != "stdio" || *maxPages < 1 || *maxPages > 20 ||
 			(garmin.ActivitySearch{StartDate: *startDate, EndDate: *endDate, Limit: *pageSize}).Validate() != nil {
 			return errors.New("invalid activity import arguments")
 		}
-	} else {
+	} else if !*importSleep {
 		invalidImportFlag := false
 		flags.Visit(func(f *flag.Flag) {
 			switch f.Name {
@@ -67,7 +79,7 @@ func run(ctx context.Context, args []string) error {
 			}
 		})
 		if invalidImportFlag {
-			return errors.New("import arguments require -import-activities")
+			return errors.New("import arguments require -import-activities or -import-sleep")
 		}
 	}
 	var access *mcpauth.Access
@@ -102,6 +114,11 @@ func run(ctx context.Context, args []string) error {
 		return errors.New("invalid private Garmin configuration or unavailable cache")
 	}
 	defer client.Close()
+	if *importSleep {
+		return runSleepImport(ctx, client, garmin.SleepImportQuery{
+			StartDate: *startDate, EndDate: *endDate, MaxBatches: *maxBatches,
+		}, os.Stdout)
+	}
 	if *importActivities {
 		return runActivityImport(ctx, client, garmin.ActivityImportQuery{
 			StartDate: *startDate, EndDate: *endDate, PageSize: *pageSize, MaxPages: *maxPages,
