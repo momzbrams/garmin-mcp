@@ -291,10 +291,10 @@ func TestBoundedVerification(t *testing.T) {
 // The complete SDK handshake and calls pass through real HTTPS introspection.
 type syntheticReader struct{ calls atomic.Int64 }
 
-func (r *syntheticReader) DailySummary(context.Context, string) (*garmin.DailySummary, error) {
+func (r *syntheticReader) DailySummary(_ context.Context, date string) (*garmin.DailySummary, error) {
 	r.calls.Add(1)
 	steps := int64(1234)
-	return &garmin.DailySummary{CalendarDate: "2026-12-29", TotalSteps: &steps}, nil
+	return &garmin.DailySummary{CalendarDate: date, TotalSteps: &steps}, nil
 }
 func (r *syntheticReader) DailySleep(context.Context, string) (*garmin.Sleep, error) {
 	r.calls.Add(1)
@@ -397,7 +397,7 @@ func TestAuthenticatedMCPIntegration(t *testing.T) {
 		t.Fatal("unexpected identity")
 	}
 	tools, err := session.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 15 {
+	if err != nil || len(tools.Tools) != 16 {
 		t.Fatal("tool discovery failed")
 	}
 	for _, name := range []string{"get_daily_summary", "get_daily_sleep", "get_daily_hrv", "get_daily_heart_rate", "get_daily_spo2", "analyze_daily_activity"} {
@@ -452,7 +452,11 @@ func TestAuthenticatedMCPIntegration(t *testing.T) {
 	if err != nil || workoutsResult.IsError {
 		t.Fatalf("authenticated workouts call failed: %v", err)
 	}
-	if reader.calls.Load() != 15 || issuer.calls.Load() < 17 {
+	comparison, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "compare_daily_activity", Arguments: map[string]any{"baseline_date": "2026-12-28", "date": "2026-12-29"}})
+	if err != nil || comparison.IsError {
+		t.Fatalf("authenticated daily comparison failed: %v", err)
+	}
+	if reader.calls.Load() != 17 || issuer.calls.Load() < 18 {
 		t.Fatal("missing per-request authorization or invocations")
 	}
 	body := `{"jsonrpc":"2.0","id":99,"method":"initialize","params":{"padding":"` + strings.Repeat("x", 65<<10) + `"}}`
@@ -467,7 +471,7 @@ func TestAuthenticatedMCPIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	oversizedResponse.Body.Close()
-	if oversizedResponse.StatusCode != http.StatusRequestEntityTooLarge || reader.calls.Load() != 15 {
+	if oversizedResponse.StatusCode != http.StatusRequestEntityTooLarge || reader.calls.Load() != 17 {
 		t.Fatal("oversized MCP request was not rejected before tool invocation")
 	}
 	response, err := httpServer.Client().Get(httpServer.URL + "/mcp")

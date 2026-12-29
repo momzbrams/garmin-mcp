@@ -37,6 +37,7 @@ This project is **not affiliated with, endorsed by, or sponsored by Garmin**. Ga
 
 - `get_daily_summary`: selected health measurements for one date.
 - `analyze_daily_activity`: daily steps, configured step-goal completion and calorie breakdown.
+- `compare_daily_activity`: signed daily step and calorie changes against an explicit reference date.
 - `get_daily_sleep`: sleep measurements for one date.
 - `get_daily_hrv`: selected HRV summary measurements for one date.
 - `get_daily_spo2`: selected blood oxygen saturation measurements for one date.
@@ -85,13 +86,15 @@ Duration and target values retain Garmin's encodings: TIME uses seconds, DISTANC
 
 `analyze_daily_activity` accepts `{"date":"2026-12-29"}` and reads the same filtered daily summary and cache as `get_daily_summary`, with no additional dataset or archive traversal. It returns steps, the configured step goal, total/active/basal kcal and descriptive calculations: `step_goal_percent = steps / goal * 100`, `steps_remaining = max(goal - steps, 0)`, `step_goal_met = steps >= goal`, and `active_kilocalories_percent = active / total * 100`. Percentages may exceed 100 and are not rounded or capped. No calorie totals, targets, or missing operands are estimated. A zero step goal makes all goal calculations null; a zero total makes the calorie percentage null. All unavailable values are explicit JSON nulls, distinct from measured zero or false. An absent source (204/null) succeeds with `source_available: false`; a present summary with no measurements has `source_available: true`. Present sources must carry the requested date; negative/nonfinite inputs, invalid dates and failed reads produce sanitized tool errors. This tool describes the requested Garmin calendar date without timezone conversion or medical interpretation.
 
+`compare_daily_activity` accepts `{"baseline_date":"2026-12-28","date":"2026-12-29"}`. It returns `baseline` and `current` daily analyses plus `changes` for steps and total/active/basal kcal. Each change has `absolute = current - baseline` and `percent = absolute / baseline * 100`, without rounding or capping. Missing operands give explicit null changes; a zero baseline or nonrepresentable percentage gives null percent while retaining the absolute change. Zero change means measured equality. Dates may be equal or in either order; equal dates use one read, otherwise at most two reads use the existing daily-summary cache shared with the read and analysis tools. Missing sources remain explicit, failed reads produce sanitized errors, and no partial comparison is returned after a failure. No archive traversal, timezone conversion, calorie estimation or medical interpretation is performed.
+
 ### Planned
 
 | Area | Intended capability |
 | --- | --- |
 | Data coverage | MCP HRV range tools and detailed readings; raw heart rate readings; raw SpO2 readings |
 | Synchronization | Refresh of remaining health/detail/workout archives; activity-summary and sleep refresh are available below |
-| Insights | Other daily analyses; daily, weekly, monthly, and yearly comparisons and period analyses through read-only MCP tools |
+| Insights | Other daily metrics; weekly, monthly, and yearly comparisons and period analyses through read-only MCP tools |
 | Remote access | Real-provider and ChatGPT acceptance testing of the implemented OAuth resource server |
 | Self-hosting | Distroless Docker image, Coolify guidance, and an installation guide |
 

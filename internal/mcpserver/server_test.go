@@ -189,6 +189,10 @@ func fixtureClient(t *testing.T) (*garmin.Client, *atomic.Int64) {
 			}
 			fmt.Fprint(w, "]")
 		case "/usersummary-service/usersummary/daily":
+			if date == "2026-12-30" {
+				fmt.Fprintf(w, `{"calendarDate":%q,"totalSteps":8642,"dailyStepGoal":8000,"totalKilocalories":2500.625,"activeKilocalories":250.0625,"bmrKilocalories":2250.5625,"gps":{"latitude":45},"userProfileId":123,"displayName":"private fixture"}`, date)
+				return
+			}
 			if date == "2026-11-01" {
 				fmt.Fprintf(w, `{"calendarDate":%q,"totalSteps":null}`, date)
 				return
@@ -271,7 +275,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Tools) != 15 {
+	if len(list.Tools) != 16 {
 		t.Fatalf("got %d tools", len(list.Tools))
 	}
 	found := map[string]bool{}
@@ -280,6 +284,9 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 		if tool.InputSchema == nil || tool.OutputSchema == nil || tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
 			t.Fatalf("missing schemas/annotations for %s", tool.Name)
 		}
+	}
+	if !found["compare_daily_activity"] {
+		t.Fatal("daily comparison tool missing")
 	}
 	if !found["get_daily_summary"] || !found["get_daily_sleep"] || !found["get_sleep_summaries"] || !found["get_daily_hrv"] || !found["get_body_battery_reports"] || !found["get_weight_entries"] || !found["get_vo2_max_summaries"] || !found["get_stress_summaries"] || !found["get_daily_heart_rate"] || !found["get_daily_spo2"] || !found["search_activities"] || !found["get_activity_details"] || !found["get_activity_types"] || !found["get_activity_workouts"] || !found["analyze_daily_activity"] {
 		t.Fatalf("unexpected tools: %v", found)
@@ -315,6 +322,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 		}
 	}
 	exerciseDailyActivityAnalysis(t, ctx, session)
+	exerciseDailyActivityComparison(t, ctx, session)
 	exerciseDailyHRV(t, ctx, session)
 	exerciseDailyHeartRate(t, ctx, session)
 	exerciseDailySpO2(t, ctx, session)
@@ -396,7 +404,7 @@ func TestHTTPIntegration(t *testing.T) {
 	}
 	defer session.Close()
 	exerciseSession(t, ctx, session)
-	if reads.Load() != 71 { // Previous 68 reads plus three analysis dates; shared reads reuse cache.
+	if reads.Load() != 72 { // Previous 71 reads plus one comparison date; both tools share the cache.
 		t.Fatalf("upstream reads=%d; cache or validation failed", reads.Load())
 	}
 }
