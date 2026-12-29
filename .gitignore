@@ -14,3 +14,7 @@ data/
 /tmp/
 /garmin-mcp
 coverage.out
+
+# Internal project documentation
+*.[mM][dD]
+!/README.md

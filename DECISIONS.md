@@ -1,2 +1,0 @@
-# Décisions techniques et visuelles
-
