@@ -87,7 +87,7 @@ Duration and target values retain Garmin's encodings: TIME uses seconds, DISTANC
 | Area | Intended capability |
 | --- | --- |
 | Data coverage | MCP HRV range tools and detailed readings; raw heart rate readings; raw SpO2 readings |
-| Synchronization | Multi-window activity imports and incremental refresh |
+| Synchronization | Activity detail/workout imports and incremental refresh |
 | Insights | Daily, weekly, monthly, and yearly comparisons through read-only MCP tools |
 | Remote access | Real-provider and ChatGPT acceptance testing of the implemented OAuth resource server |
 | Self-hosting | Distroless Docker image, Coolify guidance, and an installation guide |
@@ -202,9 +202,21 @@ This mode imports activity summaries only and exits without starting MCP. Each r
 
 The importer follows short pages until an empty/204/null page. Cursor advancement counts raw rows; stored activities are deduplicated by positive activity ID, with the first occurrence retained. Missing IDs fail the page. After every page, the filtered archive and cursor are atomically saved together with owner/region/date/page-size isolation and private permissions. Restart resumes the next uncommitted page; a page already fetched before a failed checkpoint write can be replayed from the ordinary read cache. The internal Go method `Client.ImportActivityHistory` also returns the filtered archive for subsequent processing. Import archives are not yet consumed by MCP analysis tools.
 
-Local limits are 366 inclusive dates, 10,000 raw rows and 4 MiB of checkpoint data per import; exceeding a limit returns an error without advancing that page. Use smaller date ranges when needed. These are local safeguards, not Garmin guarantees. Pagination is not a snapshot: changes at Garmin can cause omissions despite ID deduplication. Prefer settled historical periods. Activity details, workouts, automatic activity date-window splitting and incremental refresh are separate future steps. Sleep, daily-summary, HRV, Body Battery, stress, heart rate, SpO2, weight and VO2 max imports are available separately below.
+Local limits are 366 inclusive dates, 10,000 raw rows and 4 MiB of checkpoint data per import; exceeding a limit returns an error without advancing that page. Use smaller date ranges when needed. These are local safeguards, not Garmin guarantees. Pagination is not a snapshot: changes at Garmin can cause omissions despite ID deduplication. Prefer settled historical periods. Activity detail/workout imports and incremental refresh are separate future steps. The multi-window importer below handles larger date ranges. Sleep, daily-summary, HRV, Body Battery, stress, heart rate, SpO2, weight and VO2 max imports are available separately below.
 
 Checkpoints have no TTL, so completed imports perform no network requests on rerun. To deliberately reimport a completed period, use a new private cache directory and retain the old archive until validation. Corrupt checkpoints fail explicitly rather than silently restarting; restore a trusted backup or use a new private directory. Use only one process with the import cache at a time, including during MCP operation; concurrent processes are not coordinated. Archives contain plaintext health data and inherit the cache's retention and host-permission requirements. No GPS, profiles or free text are stored.
+
+## Resumable activity import across date windows
+
+```sh
+./garmin-mcp -import-activity-range -start-date=2020-01-01 -end-date=2026-12-31 -page-size=99 -max-pages=5
+```
+
+This mode uses the existing private Garmin environment and persistent cache, splitting up to 3,660 inclusive dates into non-overlapping windows of at most 366 dates. Each run reads 1–20 pages in total (default 5), including empty pages used to finish a window. Repeat the same range and page size until `complete: true`; the page budget may change. Short pages continue until an empty/204/null page, then the offset resets for the next window. Empty windows do not stop the whole import. Other import modes, HTTP transport and `-max-batches` cannot be combined with this mode. The original `-import-activities` and its archives remain available separately.
+
+The filtered archive, completed-window date cursor, current offset and total raw-row counter commit atomically after every page, including window transitions. Resume after errors, cancellation or failed storage does not repeat committed pages; an uncommitted cached page can be replayed safely. Positive activity IDs are required and deduplicated across the whole archive, retaining the first occurrence. Global local limits are 10,000 raw rows and 4 MiB per archive; exceeding either preserves the last checkpoint. `Client.ImportActivityRangeHistory` returns the archive to Go callers. Output contains only `activity_count`, `processed_days` (dates in completed windows), `next_start` (current window offset), `raw_rows` and `complete`; no MCP server starts.
+
+The same owner/region/range/page-size isolation, private plaintext storage, no-TTL checkpoints, single-process rule and retention requirements apply. Corrupt checkpoints fail explicitly. Completed imports need no network; use a new private cache directory to refresh completed history. Existing exact-page caching, bounded retries and privacy filtering are reused; GPS, owner profiles and text remain excluded. Pagination is not a Garmin snapshot: source changes may still cause omissions despite ID deduplication. Detail/workout imports and incremental refresh remain separate steps.
 
 ## Resumable sleep-history import
 
@@ -448,11 +460,11 @@ References: [official tunnel end-user guide](https://github.com/openai/tunnel-cl
 
 ## Limitations
 
-- **Incomplete product:** multi-window activity imports, incremental refresh, analyses, container/VPS acceptance, and ChatGPT integration remain to be completed.
+- **Incomplete product:** activity detail/workout imports, incremental refresh, analyses, container/VPS acceptance, and ChatGPT integration remain to be completed.
 - **Local validation only:** no authenticated Garmin test, China-region acceptance test, MCP Inspector session, or real ChatGPT acceptance test has been completed.
 - **API-dependent coverage:** Garmin may omit measurements or attributes shown in its app. Device support, available history, and API responses can vary. A complete history is not guaranteed.
 - **Rate limits:** Garmin does not publish a fixed numeric quota in its FAQ. Local pacing and retries cannot guarantee uninterrupted access.
-- **Bounded reads:** dates use `YYYY-MM-DD`; the MCP sleep range accepts at most 31 inclusive dates per call; the local sleep importer traverses up to 3,660 dates in 31-date windows. The activity importer accepts at most 366 inclusive dates per import; automatic traversal across larger date windows remains planned.
+- **Bounded reads:** dates use `YYYY-MM-DD`; the MCP sleep range accepts at most 31 inclusive dates per call; the local sleep importer traverses up to 3,660 dates in 31-date windows. The original activity importer accepts at most 366 inclusive dates; the multi-window importer traverses up to 3,660 dates in windows of 366 dates.
 - **Personal scope:** this project targets one owner's self-hosted installation, not a shared service for multiple Garmin users.
 - **Health context:** wearable measurements and future AI-generated interpretations are informational, not medical diagnosis or treatment advice.
 
