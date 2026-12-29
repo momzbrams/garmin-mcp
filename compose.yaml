@@ -1,0 +1,47 @@
+services:
+  garmin-tunnel:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    stop_grace_period: 30s
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      CONTROL_PLANE_TUNNEL_ID: ${CONTROL_PLANE_TUNNEL_ID:?Configure the existing OpenAI tunnel ID}
+      CONTROL_PLANE_API_KEY: ${CONTROL_PLANE_API_KEY:?Configure the private OpenAI runtime key}
+      GARMIN_API_KEY: ${GARMIN_API_KEY:?Configure the private Garmin Personal API key}
+      GARMIN_REGION: ${GARMIN_REGION:-global}
+      GARMIN_CACHE_DIR: /data/cache
+      MCP_COMMAND: /usr/local/bin/garmin-mcp
+      MCP_STDIO_FAILURE_POLICY: exit
+      MCP_OAUTH_DISCOVERY: disabled
+      HEALTH_LISTEN_ADDR: 127.0.0.1:8080
+      LOG_LEVEL: warn
+      LOG_FORMAT: json
+      LOG_HTTP_RAW_UNSAFE: "false"
+    volumes:
+      - garmin-cache:/data
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m,mode=1777
+    healthcheck:
+      test: [CMD, /usr/local/bin/tunnel-healthcheck]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    labels:
+      traefik.enable: "false"
+    # No ports, domains, HTTP MCP listener, or public reverse proxy.
+    networks:
+      - tunnel-egress
+
+volumes:
+  garmin-cache:
+
+networks:
+  tunnel-egress:
+    driver: bridge

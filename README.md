@@ -4,7 +4,7 @@
 
 Garmin MCP is an independent, MIT-licensed project building a read-only [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for the **official Garmin Connect Personal API**. Its goal is to help you explore your own health, sleep, recovery, and training data through ChatGPT while keeping Garmin credentials on your own server.
 
-**Early development:** the Go client, persistent cache, and runnable MCP server are validated with local synthetic fixtures. STDIO and local Streamable HTTP expose daily health and sleep tools. OAuth resource protection is also tested locally; a real identity provider, Docker packaging, and a real ChatGPT connection remain unvalidated; this revision is for local development, not production.
+**Early development:** the Go client, persistent cache, and runnable MCP server are validated with local synthetic fixtures. STDIO and local Streamable HTTP expose daily health and sleep tools. OAuth resource protection is also tested locally; the private tunnel deployment configuration is prepared for Coolify. Container build, VPS reboot recovery, and a real ChatGPT connection still require acceptance testing.
 
 This project is **not affiliated with, endorsed by, or sponsored by Garmin**. Garmin and related product names belong to their respective owners.
 
@@ -93,7 +93,7 @@ The Personal API is intended for individuals accessing their own data for person
 3. Save the key directly to a private secret store. Garmin displays it only once. Never paste it into a chat, issue, screenshot, or tracked file.
 4. Use the region matching your Garmin account: `global` or `china`.
 
-No key is needed to run the current tests. There is no runtime configuration loader, `.env.example`, or deployment secret interface yet; creating an environment variable will not start or configure a server in this revision.
+No key is needed to run the current tests. The executable reads `GARMIN_API_KEY`, `GARMIN_REGION`, and `GARMIN_CACHE_DIR` at runtime. For the private Coolify deployment, use the runtime Environment Variables described below; `.env.example` contains empty placeholders only.
 
 ### Current developer configuration
 
@@ -115,7 +115,7 @@ The client exchanges the key for a plain-text bearer token and keeps it in memor
 
 ## Persistent JSON cache
 
-Persistence is available through the internal Go client's `Config.CacheDir`, for example `data/cache`. It is disabled by default. This is a Go integration setting; there is still no server executable or environment-variable configuration loader. Integrating applications must call `Client.Close()` when finished to release the cache handle and idle HTTP connections.
+Persistence is available through the internal Go client's `Config.CacheDir`, for example `data/cache`. It is disabled by default. The executable exposes this setting as `GARMIN_CACHE_DIR`; the private Compose deployment sets it to `/data/cache` on a named volume. Integrating applications must call `Client.Close()` when finished to release the cache handle and idle HTTP connections.
 
 Use a dedicated directory on a trusted Linux filesystem supporting atomic rename and file/directory synchronization. The directory is created with mode `0700`; an existing directory must have no group or other permissions. Records are written with mode `0600`. The configured directory cannot be a symlink, its parents must be trusted, and subsequent file operations are confined to the opened directory. Unsafe permissions and non-regular record files are rejected.
 
@@ -176,7 +176,7 @@ For local Streamable HTTP:
 ./bin/garmin-mcp -transport=http -listen=127.0.0.1:8080
 ```
 
-The MCP endpoint is `http://127.0.0.1:8080/mcp`. Without OAuth configuration this mode is stateless and requires a literal loopback IP for the listener; browser requests with a foreign Origin or Host are rejected. Do not publish this unauthenticated mode through a proxy or tunnel. STDIO reserves stdout for MCP messages; startup failures go to stderr. SIGINT/SIGTERM stop the server.
+The MCP endpoint is `http://127.0.0.1:8080/mcp`. Without OAuth configuration this mode is stateless and requires a literal loopback IP for the listener; browser requests with a foreign Origin or Host are rejected. Do not expose this unauthenticated HTTP mode publicly. The private deployment below uses supervised STDIO instead of an HTTP listener. STDIO reserves stdout for MCP messages; startup failures go to stderr. SIGINT/SIGTERM stop the server.
 
 ## OAuth-protected HTTP
 
@@ -211,21 +211,65 @@ The identity provider must supply its own OAuth/OIDC discovery and authorization
 
 ## Docker installation
 
-**Not available in this revision.** The repository does not yet contain a Dockerfile, Compose configuration, or published container image. There is currently no supported `docker run` or `docker compose up` installation path.
+The root [`compose.yaml`](compose.yaml) prepares a private, single-instance Coolify deployment. The [`Dockerfile`](Dockerfile) builds the existing Garmin executable and a local health probe, then installs the **unmodified official OpenAI tunnel-client-runtime v0.0.23** release, verified against fixed SHA-256 checksums for Linux amd64/arm64. The final image is distroless and runs as UID/GID 65532. No credentials are build arguments or image layers; `.dockerignore` allows only required source files into the build context.
 
-The planned distribution is a distroless Go container with a persistent JSON data volume, privately supplied Garmin credentials, and an authenticated MCP endpoint behind HTTPS. Docker and optional Coolify instructions will be added alongside the working deployment artifacts and their validation. Until then, use the local development checks above to evaluate the implemented client.
+```text
+ChatGPT → OpenAI tunnel control plane ← outbound HTTPS from tunnel-client
+                                                        │ supervised STDIO
+                                                        ▼
+                                                   Garmin MCP
+                                                        │ outbound HTTPS
+                                                        ▼
+                                               Garmin Personal API
+```
+
+There is no public domain, published port, reverse proxy route, HTTP MCP listener, or external OAuth provider in this deployment. Existing local HTTP and optional OAuth modes remain available separately. The health listener binds only to container loopback; it is not an MCP endpoint. The bridge network permits outbound access; do not set it to `internal: true`, which would prevent required egress. Allow DNS and outbound HTTPS to OpenAI and the selected official Garmin API region.
+
+### Coolify configuration (for the orchestrator)
+
+1. Use a Git-based **Docker Compose** application on branch `develop`, base directory `/`, Compose location `/compose.yaml`. No previous tracked Docker/Coolify manifest existed in this repository; existing Go transports and configuration remain unchanged.
+2. In that application's **Environment Variables**, configure the values below as **runtime only**, with build-time availability disabled. Enter secrets directly in the private Coolify interface or an authorized secret manager. Never send them through Telegram, chat, screenshots, logs, or Git. Do not print the resolved Compose configuration with real secrets.
+
+| Coolify runtime variable | Exact value and consumer |
+| --- | --- |
+| `CONTROL_PLANE_TUNNEL_ID` | Existing OpenAI `tunnel_id`; read by the official tunnel runtime. This is an identifier, not a key. |
+| `CONTROL_PLANE_API_KEY` | OpenAI **runtime** API key from the personal organization containing that tunnel, restricted to Tunnels **Read + Use**. This is separate from the tunnel ID and Garmin key; no admin/Manage key is needed. |
+| `GARMIN_API_KEY` | Owner's official Garmin **Personal API** key; inherited by the supervised Garmin executable. |
+| `GARMIN_REGION` | `global` (default) or `china`, matching the Garmin account. |
+
+3. Leave **Domains** empty and add no port mappings or public proxy labels. The manifest explicitly disables Traefik routing. Inspect Coolify's **Show Deployable Compose** before deployment to ensure it has no generated public route or published port. Keep the executable healthcheck from the manifest rather than configuring an HTTP probe to a public domain.
+4. Keep exactly **one** runtime per tunnel ID. Stop the old instance before starting a replacement; disable rolling/overlapping updates and preview instances for this resource. This is required by the official client's STDIO session model.
+5. Keep the Compose-managed `garmin-cache` named volume mounted at `/data`. The image seeds owner-only `/data/cache` with UID/GID 65532 and mode 0700. Coolify prefixes the actual volume name with its resource identifier. For an existing volume, verify ownership and private permissions before reuse; do not delete or recreate existing health data. Never use `down -v` to restart.
+6. Keep `restart: unless-stopped` and `MCP_STDIO_FAILURE_POLICY=exit`: an unexpected STDIO child exit causes the runtime to exit nonzero, allowing Docker to restart the pair. Ensure Docker is enabled at VPS boot. A manually stopped container stays stopped after reboot until explicitly started. Container health status alone does not trigger a Docker restart.
+
+The root `.env.example` is an alternative local configuration template, with all required values blank. Missing/empty values block Compose validation. For a local manifest check use `docker compose config --quiet` from an already privately configured environment; this validates configuration without displaying secrets or starting containers.
+
+### Validation and restart acceptance
+
+The Compose manifest, missing-variable checks, official runtime checksum, local startup with the existing Garmin STDIO executable, and child-failure exit behavior are validated with synthetic credentials only. `/healthz` is a process health check; it does **not** establish a working OpenAI connection. The probe intentionally prints neither response bodies nor credentials.
+
+On the authorized VPS, after the orchestrator builds and deploys, use Coolify's private terminal or equivalent authorized container execution to run:
+
+```sh
+/usr/local/bin/tunnel-healthcheck
+/usr/local/bin/tunnel-healthcheck -ready
+```
+
+The second command checks local `/readyz`; neither probe proves control-plane connectivity. In the synthetic offline test, `/readyz` returned 200 despite an unreachable control plane. A successful read-only MCP call through the already selected ChatGPT tunnel is required to establish integration readiness. During an approved maintenance window, restart the container, then reboot the VPS, and repeat readiness and the MCP call after each. Verify the same volume remains attached and only one runtime is running. Never include tool results containing real health data in public logs or validation reports.
+
+**Pending:** image build/container smoke test and actual reboot/reconnection acceptance require Docker daemon/VPS access. This preparation does not claim the client is installed on the VPS or that an authenticated OpenAI/Garmin request has succeeded.
 
 ## Connecting ChatGPT
 
-**Real connection not yet validated.** The MCP endpoint, tools, OAuth resource metadata and bearer protection are implemented and tested against local synthetic fixtures. An external identity provider and a real ChatGPT linking flow still need configuration and acceptance testing.
+The owner has already confirmed that the Secure MCP Tunnel exists in the personal OpenAI organization and is selectable in ChatGPT. Do not repeat that availability check. Configure its existing `tunnel_id` and the two private keys in Coolify as above, then use that tunnel connection after runtime readiness and private integration testing. No public MCP URL or external OAuth setup is required for this STDIO deployment.
 
-The intended connection uses Streamable HTTP over HTTPS, with access restricted to the installation owner. Garmin authentication and MCP authentication are separate: a Garmin Personal API key is not a ChatGPT login credential and must never be entered into a conversation or an MCP connection URL.
+The tunnel uses outbound HTTPS and forwards selected MCP results through OpenAI. Garmin credentials stay on the host and are used only by the Garmin client; a Garmin Personal API key is never a ChatGPT connection credential. Restrict tunnel access to the owner in OpenAI. Real authenticated Garmin reads and ChatGPT end-to-end acceptance remain untested.
 
-The final connection guide will cover endpoint verification with MCP Inspector, adding the server in ChatGPT, authorization, and a real conversation test. Custom server access depends on account and workspace policies. Consult [OpenAI's current connection documentation](https://developers.openai.com/plugins/deploy/connect-chatgpt) for platform requirements; it is not an installation guide for this unfinished server.
+References: [official tunnel end-user guide](https://github.com/openai/tunnel-client/blob/v0.0.23/docs/end-user-guide.md), [pinned release and checksums](https://github.com/openai/tunnel-client/releases/tag/v0.0.23), [STDIO deployment and failure policy](https://github.com/openai/tunnel-client/blob/v0.0.23/docs/configuration.md#stdio-deployment-limits), [Coolify Compose configuration](https://coolify.io/docs/applications/builds/docker-compose).
 
 ## Limitations
 
-- **Incomplete product:** batched synchronization, historical import, analyses, real-provider acceptance, Docker packaging, and ChatGPT integration remain to be built.
+- **Incomplete product:** batched synchronization, historical import, analyses, container/VPS acceptance, and ChatGPT integration remain to be completed.
 - **Local validation only:** no authenticated Garmin test, China-region acceptance test, MCP Inspector session, or real ChatGPT acceptance test has been completed.
 - **API-dependent coverage:** Garmin may omit measurements or attributes shown in its app. Device support, available history, and API responses can vary. A complete history is not guaranteed.
 - **Rate limits:** Garmin does not publish a fixed numeric quota in its FAQ. Local pacing and retries cannot guarantee uninterrupted access.
@@ -240,7 +284,7 @@ The current client restricts upstream hosts, refuses redirects, limits response 
 - Keep Garmin keys and bearer tokens out of logs, Git, tool arguments, model responses, and screenshots. If a key is exposed, revoke it in Garmin Connect and create a replacement.
 - `.env`, `.env.*` (except `.env.example`), `cache/`, `data/`, and `secrets/` are ignored by Git. Ignore rules do not protect files placed elsewhere or data already tracked.
 - Keep your host, backups, and eventual storage volumes private. Restrict permissions and use encryption where appropriate.
-- OAuth protection requires complete private configuration and a trusted external identity provider. Validate owner authorization and HTTPS before a remote release; the default local mode remains unauthenticated.
+- The private tunnel deployment relies on OpenAI tunnel access restricted to the owner and uses STDIO without an external OAuth provider. The separate public HTTP OAuth mode requires complete configuration and a trusted identity provider. Validate real owner access before release.
 - For a security report, use a private reporting channel provided by the repository host when available. Avoid public issues containing credentials, health records, or sensitive exploit details.
 
 ## Privacy
