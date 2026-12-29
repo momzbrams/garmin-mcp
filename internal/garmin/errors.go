@@ -15,6 +15,9 @@ var (
 	ErrResponseTooBig  = errors.New("garmin: response exceeds the size limit")
 	ErrTransport       = errors.New("garmin: HTTP transport failed")
 	ErrNoData          = errors.New("garmin: no data available")
+	ErrClosed          = errors.New("garmin: client is closed")
+	ErrCacheIO         = errors.New("garmin: cache storage failed")
+	ErrCacheUnsafe     = errors.New("garmin: cache requires private directories and regular files")
 )
 
 // HTTPError deliberately excludes URLs, response bodies and credentials.

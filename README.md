@@ -19,6 +19,7 @@ This project is **not affiliated with, endorsed by, or sponsored by Garmin**. Ga
 - **Automatic token management:** API key exchange, an in-memory bearer token cache, proactive renewal, and one renewal after a rejected token.
 - **Bounded upstream requests:** serialized access, timeouts, cancellation, limited retries, and respect for upstream `Retry-After` cooldowns across operations.
 - **Minimal data models:** explicit measurement allowlists discard GPS fields, profile identifiers, free text, and unknown fields. Missing measurements remain distinct from measured zero values.
+- **Optional persistent JSON cache:** filtered measurements survive restarts, with separate freshness periods for recent, historical, and missing/empty data. Fresh hits avoid both Garmin data requests and token exchanges.
 - **Restricted network destinations:** official global and China Personal API hosts only; redirects are refused.
 
 ### Planned
@@ -26,7 +27,7 @@ This project is **not affiliated with, endorsed by, or sponsored by Garmin**. Ga
 | Area | Intended capability |
 | --- | --- |
 | Data coverage | Dedicated HRV, heart rate, SpO2, Body Battery, weight, VO2 max, and activity endpoints |
-| Synchronization | Persistent JSON cache, batched requests, paginated activities, and resumable historical imports |
+| Synchronization | Batched requests, paginated activities, and resumable historical imports |
 | Insights | Daily, weekly, monthly, and yearly comparisons through read-only MCP tools |
 | MCP transport | STDIO and Streamable HTTP using the official Go MCP SDK |
 | Remote access | Authentication compatible with ChatGPT, separate from Garmin credentials |
@@ -41,6 +42,7 @@ The implemented foundation is deliberately small:
 ```text
 Internal Go client
   ├── explicit health and sleep measurement models
+  ├── optional persistent JSON cache
   ├── in-memory credentials and token renewal
   └── serialized HTTPS requests → official Garmin Personal API
 ```
@@ -57,7 +59,10 @@ Authenticated MCP server [planned]
 Read-only tools + comparisons [planned]
         │
         ▼
-Synchronization + local JSON cache [planned]
+Synchronization [planned]
+        │
+        ▼
+Optional local JSON cache [implemented]
         │
         ▼
 Go Garmin client [implemented]
@@ -94,8 +99,34 @@ The internal client's `Config` type accepts these fields when integrated into Go
 | `MinInterval` | Defaults to one second between requests, including authentication |
 | `MaxRetries` | Zero selects the default of two additional attempts per request; accepted values are 0–5 |
 | `MaxRetryWait` | Defaults to 30 seconds; longer upstream cooldowns are retained for later operations |
+| `CacheDir` | Empty disables persistence; a nonempty path enables the [JSON cache](#persistent-json-cache) |
+| `CachePolicy` | `RecentTTL`, `HistoryTTL`, and `MissingTTL`; zero fields select the defaults below |
 
 The client exchanges the key for a plain-text bearer token and keeps it in memory. It renews the token automatically; you remain responsible for replacing expired or revoked API keys. The one-second interval is a project default, not a Garmin quota guarantee.
+
+## Persistent JSON cache
+
+Persistence is available through the internal Go client's `Config.CacheDir`, for example `data/cache`. It is disabled by default. This is a Go integration setting; there is still no server executable or environment-variable configuration loader. Integrating applications must call `Client.Close()` when finished to release the cache handle and idle HTTP connections.
+
+Use a dedicated directory on a trusted Linux filesystem supporting atomic rename and file/directory synchronization. The directory is created with mode `0700`; an existing directory must have no group or other permissions. Records are written with mode `0600`. The configured directory cannot be a symlink, its parents must be trusted, and subsequent file operations are confined to the opened directory. Unsafe permissions and non-regular record files are rejected.
+
+Each record represents one exact dataset/date-range request. Opaque file names separate credentials and regions without storing API keys or bearer tokens. Only typed, filtered measurements and retrieval metadata are written; raw Garmin response bodies are discarded. Calendar dates, when supplied, must be valid and within the requested period. Requests for the same fresh entry are coalesced within one client.
+
+Default freshness is determined at retrieval time:
+
+| Record | Fresh for |
+| --- | --- |
+| Request ending on or after seven UTC dates before retrieval, including future dates | 15 minutes |
+| Request ending earlier | 30 days |
+| Missing data or a successful empty object/array, regardless of period | 5 minutes |
+
+Garmin calendar dates are preserved; UTC is used only for this cache-age policy. `CachePolicy` can override the durations, including for existing records. A missing-data hit continues to return `ErrNoData`; an empty successful range remains an empty successful range. This short retry window lets late data become visible without treating missing measurements as zero.
+
+A fresh cache hit works without contacting Garmin, including after restart. Expired or corrupt records are fetched again. A failed upstream refresh leaves the previous committed record intact and returns the error; stale measurements are not silently substituted. Storage failures are also returned explicitly. Writes use a synchronized temporary file and atomic replacement; abandoned temporary files from interrupted writes are ignored.
+
+The cache currently reuses exact requests only. Overlapping ranges and daily/range requests have separate records; cross-range synchronization and import checkpoints remain planned. Use one client per owner; separate processes do not coordinate refreshes.
+
+**Freshness is not a retention or deletion policy.** Records remain on disk until removed. Changing a key or region creates a separate namespace and does not erase old records. To clear stored measurements, stop all clients using the directory, remove that cache directory, and recreate it privately or let the next client recreate it. Remove old cache copies from backups separately. The JSON cache is plaintext and relies on the host's filesystem permissions; it is not encrypted or protected against changes by the same OS user. Keep the directory, its parent directories, and backups private and outside tracked files.
 
 ## Local development
 
@@ -130,7 +161,7 @@ Once the authenticated server exists, the connection guide will cover endpoint v
 
 ## Limitations
 
-- **Incomplete product:** persistent storage, historical import, analyses, MCP transports, remote authentication, Docker packaging, and ChatGPT integration remain to be built.
+- **Incomplete product:** batched synchronization, historical import, analyses, MCP transports, remote authentication, Docker packaging, and ChatGPT integration remain to be built.
 - **Local validation only:** no authenticated Garmin test, China-region acceptance test, MCP Inspector session, or real ChatGPT acceptance test has been completed.
 - **API-dependent coverage:** Garmin may omit measurements or attributes shown in its app. Device support, available history, and API responses can vary. A complete history is not guaranteed.
 - **Rate limits:** Garmin does not publish a fixed numeric quota in its FAQ. Local pacing and retries cannot guarantee uninterrupted access.
@@ -150,11 +181,11 @@ The current client restricts upstream hosts, refuses redirects, limits response 
 
 ## Privacy
 
-**Self-hosting gives you control over the server; it does not make third-party processing local.** The current client sends requests directly to Garmin and contains no project telemetry or analytics. It does not persist health data or credentials to disk. Keys and tokens remain in process memory, and the current models exclude GPS coordinates, profile identifiers, free text, and unknown response fields.
+**Self-hosting gives you control over the server; it does not make third-party processing local.** The current client sends requests directly to Garmin and contains no project telemetry or analytics. Health data is persisted to the optional JSON cache only when `CacheDir` is configured. Keys and tokens remain in process memory, and the current models exclude GPS coordinates, profile identifiers, free text, and unknown response fields.
 
 When the ChatGPT integration is implemented and used, selected tool results will leave your host and be processed by OpenAI. Your deployment, reverse proxy, backups, and AI provider may each have their own logging and retention behavior. Review those settings and policies before sharing health data; this project does not promise zero retention or exclusion from model training.
 
-Only share measurements needed for your request. Do not add real account exports, health records, routes, or private deployment details to this repository. The tests contain synthetic examples only. Persistent cache retention and deletion controls will be documented when storage is implemented.
+Only share measurements needed for your request. Do not add real account exports, health records, routes, or private deployment details to this repository. The tests contain synthetic examples only. See [persistent JSON cache](#persistent-json-cache) for freshness, retention, and deletion behavior.
 
 ## License
 

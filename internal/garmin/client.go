@@ -36,6 +36,10 @@ type Config struct {
 	MinInterval      time.Duration
 	MaxRetries       int
 	MaxRetryWait     time.Duration
+	// CacheDir enables persistent health data caching when nonempty. Its
+	// parents must be trusted; the directory itself must be private (0700).
+	CacheDir    string
+	CachePolicy CachePolicy
 }
 
 func (Config) String() string     { return "garmin.Config{credentials: [redacted]}" }
@@ -53,11 +57,14 @@ type Client struct {
 	operationTimeout time.Duration
 	maxRetries       int
 	maxRetryWait     time.Duration
+	cache            *jsonCache
+	cachePolicy      CachePolicy
 
 	// The gate protects the following state and all token refreshes.
 	accessToken string
 	expiresAt   time.Time
 	nextAllowed time.Time
+	closed      bool
 
 	// Private clock and sleep hooks keep retry tests deterministic and fast.
 	now   func() time.Time
@@ -97,6 +104,17 @@ func NewClient(cfg Config) (*Client, error) {
 	if cfg.MaxRetryWait == 0 {
 		cfg.MaxRetryWait = 30 * time.Second
 	}
+	policy, err := cfg.CachePolicy.withDefaults()
+	if err != nil {
+		return nil, err
+	}
+	var cache *jsonCache
+	if cfg.CacheDir != "" {
+		cache, err = openJSONCache(cfg.CacheDir, baseURL+"\x00"+key)
+		if err != nil {
+			return nil, err
+		}
+	}
 	return &Client{
 		apiKey: key, baseURL: baseURL,
 		http: &http.Client{
@@ -109,7 +127,27 @@ func NewClient(cfg Config) (*Client, error) {
 		gate: make(chan struct{}, 1), minInterval: cfg.MinInterval,
 		operationTimeout: cfg.OperationTimeout, maxRetries: cfg.MaxRetries,
 		maxRetryWait: cfg.MaxRetryWait, now: time.Now, sleep: sleepContext,
+		cache: cache, cachePolicy: policy,
 	}, nil
+}
+
+// Close waits for the current read, closes the cache and idle HTTP connections,
+// and prevents future reads. It is safe to call more than once. It does not
+// delete stored health measurements. Callers should cancel active work before
+// closing during shutdown.
+func (c *Client) Close() error {
+	c.gate <- struct{}{}
+	defer func() { <-c.gate }()
+	if c.closed {
+		return nil
+	}
+	c.closed = true
+	c.accessToken, c.apiKey = "", ""
+	c.http.CloseIdleConnections()
+	if c.cache != nil && c.cache.root.Close() != nil {
+		return ErrCacheIO
+	}
+	return nil
 }
 
 func validCredential(value string) bool {
@@ -125,18 +163,9 @@ func validCredential(value string) bool {
 }
 
 // get is private: callers can only use explicitly implemented official routes.
+// readHealth holds the gate and applies the operation deadline to the entire
+// read, including cache access, token exchange and any upstream waits.
 func (c *Client) get(ctx context.Context, path string, query url.Values) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, c.operationTimeout)
-	defer cancel()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	select {
-	case c.gate <- struct{}{}:
-		defer func() { <-c.gate }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
 	if err := c.ensureToken(ctx); err != nil {
 		return nil, err
 	}

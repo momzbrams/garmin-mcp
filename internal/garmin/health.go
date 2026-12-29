@@ -58,12 +58,9 @@ func (c *Client) DailySummary(ctx context.Context, date string) (*DailySummary, 
 	if _, err := parseDate(date); err != nil {
 		return nil, err
 	}
-	body, err := c.get(ctx, "/usersummary-service/usersummary/daily", url.Values{"calendarDate": {date}})
+	result, err := readHealth[DailySummary](ctx, c, cacheRequest{"daily-summary", date, date},
+		"/usersummary-service/usersummary/daily", url.Values{"calendarDate": {date}})
 	if err != nil {
-		return nil, err
-	}
-	var result DailySummary
-	if err := decodeData(body, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
@@ -73,33 +70,24 @@ func (c *Client) DailySleep(ctx context.Context, date string) (*Sleep, error) {
 	if _, err := parseDate(date); err != nil {
 		return nil, err
 	}
-	body, err := c.get(ctx, "/sleep-service/sleep/dailySleep", url.Values{"date": {date}})
+	result, err := readHealth[Sleep](ctx, c, cacheRequest{"daily-sleep", date, date},
+		"/sleep-service/sleep/dailySleep", url.Values{"date": {date}})
 	if err != nil {
-		return nil, err
-	}
-	var result Sleep
-	if err := decodeData(body, &result); err != nil {
 		return nil, err
 	}
 	return &result, nil
 }
 
-// SleepSummaries performs one range request, with at most 31 inclusive dates.
+// SleepSummaries reads one range, with at most 31 inclusive dates. An exact
+// request cache hit avoids the upstream request when persistence is enabled.
 // Larger imports must be split and checkpointed by the synchronization layer.
 func (c *Client) SleepSummaries(ctx context.Context, startDate, endDate string) ([]Sleep, error) {
 	if err := validateRange(startDate, endDate, 31); err != nil {
 		return nil, err
 	}
-	body, err := c.get(ctx, "/sleep-service/sleep/dailySleepSummariesByDate",
+	return readHealth[[]Sleep](ctx, c, cacheRequest{"sleep-summaries", startDate, endDate},
+		"/sleep-service/sleep/dailySleepSummariesByDate",
 		url.Values{"startDate": {startDate}, "endDate": {endDate}})
-	if err != nil {
-		return nil, err
-	}
-	var result []Sleep
-	if err := decodeData(body, &result); err != nil {
-		return nil, err
-	}
-	return result, nil
 }
 
 func parseDate(value string) (time.Time, error) {

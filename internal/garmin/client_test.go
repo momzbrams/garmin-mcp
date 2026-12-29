@@ -28,11 +28,19 @@ func syntheticToken(payload string, generation int) string {
 
 func newTestClient(t *testing.T, dataHandler http.HandlerFunc) (*Client, *atomic.Int32) {
 	t.Helper()
+	return newTestClientConfig(t, dataHandler, Config{APIKey: testAPIKey})
+}
+
+func newTestClientConfig(t *testing.T, dataHandler http.HandlerFunc, cfg Config) (*Client, *atomic.Int32) {
+	t.Helper()
+	if cfg.APIKey == "" {
+		cfg.APIKey = testAPIKey
+	}
 	var exchanges atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == tokenPath {
 			generation := exchanges.Add(1)
-			if r.Method != http.MethodPost || r.Header.Get("Authorization") != "ApiKey "+testAPIKey ||
+			if r.Method != http.MethodPost || r.Header.Get("Authorization") != "ApiKey "+cfg.APIKey ||
 				r.Header.Get("Accept") != "*/*" || r.ContentLength != 0 || r.URL.RawQuery != "" {
 				t.Error("incorrect token exchange request")
 				w.WriteHeader(http.StatusBadRequest)
@@ -42,7 +50,7 @@ func newTestClient(t *testing.T, dataHandler http.HandlerFunc) (*Client, *atomic
 			return
 		}
 		if r.Method != http.MethodGet || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") ||
-			strings.Contains(r.Header.Get("Authorization"), testAPIKey) || r.Header.Get("Accept") != "application/json" {
+			strings.Contains(r.Header.Get("Authorization"), cfg.APIKey) || r.Header.Get("Accept") != "application/json" {
 			t.Error("incorrect data request headers or method")
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -50,13 +58,18 @@ func newTestClient(t *testing.T, dataHandler http.HandlerFunc) (*Client, *atomic
 		dataHandler(w, r)
 	}))
 	t.Cleanup(server.Close)
-	client, err := NewClient(Config{APIKey: testAPIKey})
+	client, err := NewClient(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// An arbitrary endpoint is intentionally unavailable in production config.
 	client.baseURL = server.URL
 	client.minInterval = 0
+	t.Cleanup(func() {
+		if err := client.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 	return client, &exchanges
 }
 
