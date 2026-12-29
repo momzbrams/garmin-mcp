@@ -42,7 +42,8 @@ func run(ctx context.Context, args []string) error {
 	importHRV := flags.Bool("import-hrv", false, "import bounded daily HRV summaries and baselines, then exit")
 	importBodyBattery := flags.Bool("import-body-battery", false, "import bounded 31-date Body Battery report windows, then exit")
 	importStress := flags.Bool("import-stress", false, "import bounded 28-date stress summary windows, then exit")
-	maxBatches := flags.Int("max-batches", 5, "maximum health import batches this run (1-20); stress: 28-date windows, sleep/Body Battery: 31-date windows, daily summary/HRV: dates")
+	importHeartRate := flags.Bool("import-heart-rate", false, "import bounded daily heart rate measurements, then exit")
+	maxBatches := flags.Int("max-batches", 5, "maximum health import batches this run (1-20); stress: 28-date windows, sleep/Body Battery: 31-date windows, daily summary/HRV/heart rate: dates")
 	startDate := flags.String("start-date", "", "inclusive import start date (YYYY-MM-DD)")
 	endDate := flags.String("end-date", "", "inclusive import end date (YYYY-MM-DD)")
 	pageSize := flags.Int("page-size", 99, "import page size (1-99); keep unchanged when resuming")
@@ -61,7 +62,12 @@ func run(ctx context.Context, args []string) error {
 	}
 	setFlags := make(map[string]bool)
 	flags.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
-	if *importStress {
+	if *importHeartRate {
+		if *importActivities || *importSleep || *importSummary || *importHRV || *importBodyBattery || *importStress || *transport != "stdio" || setFlags["page-size"] || setFlags["max-pages"] ||
+			(garmin.HeartRateImportQuery{StartDate: *startDate, EndDate: *endDate, MaxBatches: *maxBatches}).Validate() != nil {
+			return errors.New("invalid heart rate import arguments")
+		}
+	} else if *importStress {
 		if *importActivities || *importSleep || *importSummary || *importHRV || *importBodyBattery || *transport != "stdio" || setFlags["page-size"] || setFlags["max-pages"] ||
 			(garmin.StressImportQuery{StartDate: *startDate, EndDate: *endDate, MaxBatches: *maxBatches}).Validate() != nil {
 			return errors.New("invalid stress import arguments")
@@ -94,7 +100,7 @@ func run(ctx context.Context, args []string) error {
 			(garmin.ActivitySearch{StartDate: *startDate, EndDate: *endDate, Limit: *pageSize}).Validate() != nil {
 			return errors.New("invalid activity import arguments")
 		}
-	} else if !*importSleep && !*importSummary && !*importHRV && !*importBodyBattery && !*importStress {
+	} else if !*importSleep && !*importSummary && !*importHRV && !*importBodyBattery && !*importStress && !*importHeartRate {
 		invalidImportFlag := false
 		flags.Visit(func(f *flag.Flag) {
 			switch f.Name {
@@ -138,6 +144,11 @@ func run(ctx context.Context, args []string) error {
 		return errors.New("invalid private Garmin configuration or unavailable cache")
 	}
 	defer client.Close()
+	if *importHeartRate {
+		return runHeartRateImport(ctx, client, garmin.HeartRateImportQuery{
+			StartDate: *startDate, EndDate: *endDate, MaxBatches: *maxBatches,
+		}, os.Stdout)
+	}
 	if *importStress {
 		return runStressImport(ctx, client, garmin.StressImportQuery{
 			StartDate: *startDate, EndDate: *endDate, MaxBatches: *maxBatches,
