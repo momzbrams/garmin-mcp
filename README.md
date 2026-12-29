@@ -315,6 +315,19 @@ After each successful date, the filtered archive and cursor are saved atomically
 
 The same owner/region/range isolation, private plaintext storage, single-process rule and retention requirements apply. Checkpoints have no TTL; completed runs make no further requests. Use a new private cache directory to refresh completed history. Garmin's actual historical availability is unknown. GPS, profiles, text and unknown fields remain excluded. HRV imports are available below; dedicated imports for the remaining health metrics are still planned.
 
+## Incremental HRV refresh
+
+```sh
+# Finish a matching -import-hrv archive first.
+./garmin-mcp -refresh-hrv -start-date=2024-01-01 -end-date=2024-12-31 -refresh-start-date=2024-12-25 -refresh-end-date=2025-01-07 -refresh-revision=1 -max-batches=5
+```
+
+This mode seeds a separate rolling catalog from a completed matching HRV archive in the same private cache. It rechecks only selected dates through the existing daily HRV endpoint, preserving the numerical summary and baseline without conversion or interpretation. Each run processes 1–20 dates (default 5), within total coverage of 3,660 inclusive dates from the source start and 4 MiB per checkpoint. Refresh dates may revisit history or extend beyond the source end, but cannot precede the source start. The source is unnecessary after catalog creation. Other import/refresh modes, HTTP transport and activity pagination/item flags are rejected; no MCP server starts.
+
+Start at revision 1, resume with identical revision and refresh bounds, and increment by exactly one after completion. Each revision uses its own daily cache namespace, so fresh historical caches cannot hide corrections; reads from the same revision can be replayed after a failed checkpoint write. Completed current revisions return without network. New dates are added, corrections replace the entire filtered summary and baseline, and identical records count as unchanged. `hrvSummary.calendarDate` must match the requested date; absent summaries/dates fail explicitly. HTTP 204/null retains existing records and advances without inventing measurements. Missing/null measurements remain distinct from zero; deletions and changes outside the selected dates are not inferred.
+
+Catalog, cursor and counters commit atomically after each date. Errors, cancellation and failed writes preserve committed progress; restart resumes without duplicate dates. Output contains only `revision`, `hrv_count`, `added`, `updated`, `unchanged`, `processed_days` and `complete`. `Client.RefreshHRVHistory` returns the chronological catalog to Go callers. Existing private permissions, owner/region/source-range isolation, corruption checks, single-process rule, plaintext retention requirements and no-TTL checkpoints apply. Original imports and MCP reads remain unchanged. GPS, profiles, individual HRV readings, timestamps, status/feedback and unknown fields remain excluded.
+
 ## Resumable HRV history import
 
 ```sh
@@ -325,7 +338,7 @@ With the same private Garmin environment and persistent cache, this mode imports
 
 A record must contain `hrvSummary.calendarDate` matching the requested date. Absent summaries/dates are rejected, while HTTP 204/null advances the cursor without a fabricated record. Numerical zero differs from missing/null, including within the baseline. Dates are unique and chronological. The existing private cache, bounded retries and pacing are reused; each date atomically commits the archive and cursor, allowing restart and replay without duplicates after a failed write. Corrupt checkpoints fail explicitly. `Client.ImportHRVHistory` returns the filtered archive to Go callers; MCP tools still use their existing reads.
 
-The other imports' owner/region/range isolation, single-process rule, plaintext retention requirements and no-TTL checkpoints also apply. Completed runs need no network; use a new private cache directory to refresh completed history. GPS, profiles, individual HRV readings, timestamps, status/feedback and unknown fields are excluded. No unit conversion or interpretation is added. Garmin's actual historical availability is unknown; other remaining health imports and incremental refresh are still planned.
+The other imports' owner/region/range isolation, single-process rule, plaintext retention requirements and no-TTL checkpoints also apply. Completed runs need no network; use a new private cache directory to refresh completed history. GPS, profiles, individual HRV readings, timestamps, status/feedback and unknown fields are excluded. No unit conversion or interpretation is added. Garmin's actual historical availability is unknown. To update selected HRV dates, use the incremental refresh above; the original import remains a historical snapshot.
 
 ## Resumable Body Battery history import
 
