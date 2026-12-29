@@ -38,7 +38,8 @@ func run(ctx context.Context, args []string) error {
 	listen := flags.String("listen", "127.0.0.1:8080", "HTTP bind IP and port; remote requires OAuth configuration")
 	importActivities := flags.Bool("import-activities", false, "import one bounded batch of activity history, then exit")
 	importSleep := flags.Bool("import-sleep", false, "import bounded 31-date sleep history windows, then exit")
-	maxBatches := flags.Int("max-batches", 5, "maximum sleep import windows this run (1-20)")
+	importSummary := flags.Bool("import-daily-summary", false, "import bounded daily summaries including steps and calories, then exit")
+	maxBatches := flags.Int("max-batches", 5, "maximum health import batches this run (1-20); sleep: 31-date windows, daily summary: dates")
 	startDate := flags.String("start-date", "", "inclusive import start date (YYYY-MM-DD)")
 	endDate := flags.String("end-date", "", "inclusive import end date (YYYY-MM-DD)")
 	pageSize := flags.Int("page-size", 99, "import page size (1-99); keep unchanged when resuming")
@@ -57,20 +58,25 @@ func run(ctx context.Context, args []string) error {
 	}
 	setFlags := make(map[string]bool)
 	flags.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
-	if *importSleep {
+	if *importSummary {
+		if *importActivities || *importSleep || *transport != "stdio" || setFlags["page-size"] || setFlags["max-pages"] ||
+			(garmin.SummaryImportQuery{StartDate: *startDate, EndDate: *endDate, MaxBatches: *maxBatches}).Validate() != nil {
+			return errors.New("invalid daily summary import arguments")
+		}
+	} else if *importSleep {
 		if *importActivities || *transport != "stdio" || setFlags["page-size"] || setFlags["max-pages"] ||
 			(garmin.SleepImportQuery{StartDate: *startDate, EndDate: *endDate, MaxBatches: *maxBatches}).Validate() != nil {
 			return errors.New("invalid sleep import arguments")
 		}
 	} else if setFlags["max-batches"] {
-		return errors.New("max-batches requires -import-sleep")
+		return errors.New("max-batches requires -import-sleep or -import-daily-summary")
 	}
 	if *importActivities {
 		if *transport != "stdio" || *maxPages < 1 || *maxPages > 20 ||
 			(garmin.ActivitySearch{StartDate: *startDate, EndDate: *endDate, Limit: *pageSize}).Validate() != nil {
 			return errors.New("invalid activity import arguments")
 		}
-	} else if !*importSleep {
+	} else if !*importSleep && !*importSummary {
 		invalidImportFlag := false
 		flags.Visit(func(f *flag.Flag) {
 			switch f.Name {
@@ -79,7 +85,7 @@ func run(ctx context.Context, args []string) error {
 			}
 		})
 		if invalidImportFlag {
-			return errors.New("import arguments require -import-activities or -import-sleep")
+			return errors.New("import arguments require -import-activities, -import-sleep or -import-daily-summary")
 		}
 	}
 	var access *mcpauth.Access
@@ -114,6 +120,11 @@ func run(ctx context.Context, args []string) error {
 		return errors.New("invalid private Garmin configuration or unavailable cache")
 	}
 	defer client.Close()
+	if *importSummary {
+		return runSummaryImport(ctx, client, garmin.SummaryImportQuery{
+			StartDate: *startDate, EndDate: *endDate, MaxBatches: *maxBatches,
+		}, os.Stdout)
+	}
 	if *importSleep {
 		return runSleepImport(ctx, client, garmin.SleepImportQuery{
 			StartDate: *startDate, EndDate: *endDate, MaxBatches: *maxBatches,
