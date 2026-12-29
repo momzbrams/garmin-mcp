@@ -68,7 +68,7 @@ All tools return structured JSON and text, reuse the existing client cache, are 
 
 `get_daily_heart_rate` returns `{date, data: {calendarDate: {localDate}, ...}}` from the official daily heart rate endpoint. Its `calendarDate` follows Garmin's `ConnectDate` object, retaining only `localDate`; the UTC date-time field is excluded. Available scalar fields are `maxHeartRate`, `minHeartRate`, `restingHeartRate`, `lastSevenDaysAvgRestingHeartRate`, `abnormalHrThresholdValue` and `lowAbnormalHrThresholdValue`, in bpm. Thresholds are configured settings, not diagnoses. Raw and flagged readings, descriptors, timestamps, identifiers, GPS and unknown fields are excluded from responses and cache. Missing/null dates and measurements remain unavailable; a successful empty object remains empty.
 
-`search_activities` accepts `{"start_date":"2026-12-01","end_date":"2026-12-31","start":0,"limit":20}`. Dates are required; offset defaults to 0 and page size to 20. Local safeguards allow 1–99 entries per page, 1–366 inclusive dates and offsets through 2147483548; Garmin's maximum page size and date window are undocumented. Results use descending local-start order and exclude child activities. Each exact range/offset/size has its own cache entry. The response includes `start_date`, `end_date`, `start`, `limit`, `data` and, for nonempty pages, `next_start`. Continue until an empty page, including after a short page. `pagination_limit_reached: true` replaces continuation if the offset limit is exhausted. Pagination is not a snapshot; concurrent changes can cause duplicates or omissions. Automatic traversal and historical import remain planned.
+`search_activities` accepts `{"start_date":"2026-12-01","end_date":"2026-12-31","start":0,"limit":20}`. Dates are required; offset defaults to 0 and page size to 20. Local safeguards allow 1–99 entries per page, 1–366 inclusive dates and offsets through 2147483548; Garmin's maximum page size and date window are undocumented. Results use descending local-start order and exclude child activities. Each exact range/offset/size has its own cache entry. The response includes `start_date`, `end_date`, `start`, `limit`, `data` and, for nonempty pages, `next_start`. Continue until an empty page, including after a short page. `pagination_limit_reached: true` replaces continuation if the offset limit is exhausted. Pagination is not a snapshot; concurrent changes can cause duplicates or omissions. The local activity-history importer described below adds bounded automatic traversal and durable resume; this MCP tool still reads one page per call.
 
 Activity results retain `activityId`, validated `startTimeLocal` (`YYYY-MM-DD HH:mm:ss`, no timezone conversion), type identifiers/keys and selected measurements: distance/elevation in meters, durations in seconds, speed in m/s, calories in kcal, heart rate in bpm, steps, power in watts and training effects as supplied. Missing/null measurements differ from zero. Activity names, descriptions, locations, owner profiles, comments, UTC timestamps, GPS, polylines and unknown fields are excluded from responses and persisted cache. Activity IDs can be passed to `get_activity_details`.
 
@@ -87,7 +87,7 @@ Duration and target values retain Garmin's encodings: TIME uses seconds, DISTANC
 | Area | Intended capability |
 | --- | --- |
 | Data coverage | HRV ranges and detailed readings; raw heart rate readings; raw SpO2 readings |
-| Synchronization | Batched requests, automatic activity pagination, and resumable historical imports |
+| Synchronization | Historical health-metric batches, multi-window activity imports, and incremental refresh |
 | Insights | Daily, weekly, monthly, and yearly comparisons through read-only MCP tools |
 | Remote access | Real-provider and ChatGPT acceptance testing of the implemented OAuth resource server |
 | Self-hosting | Distroless Docker image, Coolify guidance, and an installation guide |
@@ -186,9 +186,25 @@ Garmin calendar dates are preserved; UTC is used only for this cache-age policy.
 
 A fresh cache hit works without contacting Garmin, including after restart. Expired or corrupt records are fetched again. A failed upstream refresh leaves the previous committed record intact and returns the error; stale measurements are not silently substituted. Storage failures are also returned explicitly. Writes use a synchronized temporary file and atomic replacement; abandoned temporary files from interrupted writes are ignored.
 
-The cache currently reuses exact requests only. Overlapping ranges and daily/range requests have separate records; cross-range synchronization and import checkpoints remain planned. Use one client per owner; separate processes do not coordinate refreshes.
+The cache currently reuses exact requests only. Overlapping ranges and daily/range requests have separate records; cross-range synchronization remains planned. Activity-history checkpoints are separate durable records, described below. Use one client per owner; separate processes do not coordinate refreshes.
 
 **Freshness is not a retention or deletion policy.** Records remain on disk until removed. Changing a key or region creates a separate namespace and does not erase old records. To clear stored measurements, stop all clients using the directory, remove that cache directory, and recreate it privately or let the next client recreate it. Remove old cache copies from backups separately. The JSON cache is plaintext and relies on the host's filesystem permissions; it is not encrypted or protected against changes by the same OS user. Keep the directory, its parent directories, and backups private and outside tracked files.
+
+## Resumable activity-history import
+
+With `GARMIN_API_KEY` and `GARMIN_CACHE_DIR` configured privately in the environment, run the existing executable in import mode:
+
+```sh
+./garmin-mcp -import-activities -start-date=2026-01-01 -end-date=2026-12-31 -page-size=99 -max-pages=5
+```
+
+This mode imports activity summaries only and exits without starting MCP. Each run reads at most 1–20 pages (default 5); page size is 1–99 (default 99). Repeat the same dates and page size until stdout reports `complete: true`. The page budget may change between runs. Output contains only `activity_count`, `next_start` and `complete`; health measurements and IDs stay in the private archive. Exit status zero means the bounded batch succeeded, even if `complete` is false. Errors return a nonzero status and preserve committed progress.
+
+The importer follows short pages until an empty/204/null page. Cursor advancement counts raw rows; stored activities are deduplicated by positive activity ID, with the first occurrence retained. Missing IDs fail the page. After every page, the filtered archive and cursor are atomically saved together with owner/region/date/page-size isolation and private permissions. Restart resumes the next uncommitted page; a page already fetched before a failed checkpoint write can be replayed from the ordinary read cache. The internal Go method `Client.ImportActivityHistory` also returns the filtered archive for subsequent processing. Import archives are not yet consumed by MCP analysis tools.
+
+Local limits are 366 inclusive dates, 10,000 raw rows and 4 MiB of checkpoint data per import; exceeding a limit returns an error without advancing that page. Use smaller date ranges when needed. These are local safeguards, not Garmin guarantees. Pagination is not a snapshot: changes at Garmin can cause omissions despite ID deduplication. Prefer settled historical periods. Activity details, workouts, health metrics, automatic date-window splitting and incremental refresh are separate future steps.
+
+Checkpoints have no TTL, so completed imports perform no network requests on rerun. To deliberately reimport a completed period, use a new private cache directory and retain the old archive until validation. Corrupt checkpoints fail explicitly rather than silently restarting; restore a trusted backup or use a new private directory. Use only one process with the import cache at a time, including during MCP operation; concurrent processes are not coordinated. Archives contain plaintext health data and inherit the cache's retention and host-permission requirements. No GPS, profiles or free text are stored.
 
 ## Local development
 
@@ -322,11 +338,11 @@ References: [official tunnel end-user guide](https://github.com/openai/tunnel-cl
 
 ## Limitations
 
-- **Incomplete product:** batched synchronization, historical import, analyses, container/VPS acceptance, and ChatGPT integration remain to be completed.
+- **Incomplete product:** historical health synchronization, multi-window imports, analyses, container/VPS acceptance, and ChatGPT integration remain to be completed.
 - **Local validation only:** no authenticated Garmin test, China-region acceptance test, MCP Inspector session, or real ChatGPT acceptance test has been completed.
 - **API-dependent coverage:** Garmin may omit measurements or attributes shown in its app. Device support, available history, and API responses can vary. A complete history is not guaranteed.
 - **Rate limits:** Garmin does not publish a fixed numeric quota in its FAQ. Local pacing and retries cannot guarantee uninterrupted access.
-- **Bounded reads:** dates use `YYYY-MM-DD`; the implemented sleep range accepts at most 31 inclusive dates per call. Larger imports are not implemented.
+- **Bounded reads:** dates use `YYYY-MM-DD`; the implemented sleep range accepts at most 31 inclusive dates per call. The activity importer accepts at most 366 inclusive dates per import; automatic traversal across larger date windows remains planned.
 - **Personal scope:** this project targets one owner's self-hosted installation, not a shared service for multiple Garmin users.
 - **Health context:** wearable measurements and future AI-generated interpretations are informational, not medical diagnosis or treatment advice.
 

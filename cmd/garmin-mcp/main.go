@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -35,6 +36,11 @@ func run(ctx context.Context, args []string) error {
 	flags.SetOutput(io.Discard) // Invalid arguments may contain private values.
 	transport := flags.String("transport", "stdio", "stdio or http")
 	listen := flags.String("listen", "127.0.0.1:8080", "HTTP bind IP and port; remote requires OAuth configuration")
+	importActivities := flags.Bool("import-activities", false, "import one bounded batch of activity history, then exit")
+	startDate := flags.String("start-date", "", "inclusive import start date (YYYY-MM-DD)")
+	endDate := flags.String("end-date", "", "inclusive import end date (YYYY-MM-DD)")
+	pageSize := flags.Int("page-size", 99, "import page size (1-99); keep unchanged when resuming")
+	maxPages := flags.Int("max-pages", 5, "maximum import pages this run (1-20)")
 	parseErr := flags.Parse(args)
 	if errors.Is(parseErr, flag.ErrHelp) {
 		flags.SetOutput(os.Stderr)
@@ -46,6 +52,23 @@ func run(ctx context.Context, args []string) error {
 	}
 	if *transport != "stdio" && *transport != "http" {
 		return errors.New("transport must be stdio or http")
+	}
+	if *importActivities {
+		if *transport != "stdio" || *maxPages < 1 || *maxPages > 20 ||
+			(garmin.ActivitySearch{StartDate: *startDate, EndDate: *endDate, Limit: *pageSize}).Validate() != nil {
+			return errors.New("invalid activity import arguments")
+		}
+	} else {
+		invalidImportFlag := false
+		flags.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "start-date", "end-date", "page-size", "max-pages":
+				invalidImportFlag = true
+			}
+		})
+		if invalidImportFlag {
+			return errors.New("import arguments require -import-activities")
+		}
 	}
 	var access *mcpauth.Access
 	if *transport == "http" {
@@ -79,6 +102,11 @@ func run(ctx context.Context, args []string) error {
 		return errors.New("invalid private Garmin configuration or unavailable cache")
 	}
 	defer client.Close()
+	if *importActivities {
+		return runActivityImport(ctx, client, garmin.ActivityImportQuery{
+			StartDate: *startDate, EndDate: *endDate, PageSize: *pageSize, MaxPages: *maxPages,
+		}, os.Stdout)
+	}
 	server := mcpserver.New(client)
 	if *transport == "stdio" {
 		if err := server.Run(ctx, &mcp.StdioTransport{}); err != nil && ctx.Err() == nil {
@@ -124,6 +152,34 @@ func run(ctx context.Context, args []string) error {
 	}()
 	if err := httpServer.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return errors.New("MCP HTTP server failed")
+	}
+	return nil
+}
+
+type activityImporter interface {
+	ImportActivityHistory(context.Context, garmin.ActivityImportQuery) (garmin.ActivityImport, error)
+}
+
+func runActivityImport(ctx context.Context, client activityImporter, q garmin.ActivityImportQuery, out io.Writer) error {
+	state, err := client.ImportActivityHistory(ctx, q)
+	if err != nil {
+		switch {
+		case errors.Is(err, garmin.ErrInvalidConfig):
+			return errors.New("activity import requires GARMIN_CACHE_DIR pointing to a private persistent directory")
+		case errors.Is(err, garmin.ErrImportLimit):
+			return errors.New("activity import reached a local storage or row limit; committed progress is preserved; import smaller date ranges")
+		case errors.Is(err, garmin.ErrImportState):
+			return errors.New("activity import checkpoint is invalid; restore a trusted backup or use a new private cache directory")
+		}
+		return errors.New("activity import failed; committed progress is preserved; verify private cache and retry the same arguments")
+	}
+	// Print operational progress only, never health measurements or identifiers.
+	if json.NewEncoder(out).Encode(struct {
+		Count     int  `json:"activity_count"`
+		NextStart int  `json:"next_start"`
+		Complete  bool `json:"complete"`
+	}{len(state.Activities), state.NextStart, state.Complete}) != nil {
+		return errors.New("activity import progress output failed")
 	}
 	return nil
 }

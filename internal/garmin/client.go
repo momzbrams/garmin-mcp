@@ -53,6 +53,7 @@ type Client struct {
 	baseURL          string
 	http             *http.Client
 	gate             chan struct{}
+	importGate       chan struct{}
 	minInterval      time.Duration
 	operationTimeout time.Duration
 	maxRetries       int
@@ -124,7 +125,7 @@ func NewClient(cfg Config) (*Client, error) {
 				return http.ErrUseLastResponse
 			},
 		},
-		gate: make(chan struct{}, 1), minInterval: cfg.MinInterval,
+		gate: make(chan struct{}, 1), importGate: make(chan struct{}, 1), minInterval: cfg.MinInterval,
 		operationTimeout: cfg.OperationTimeout, maxRetries: cfg.MaxRetries,
 		maxRetryWait: cfg.MaxRetryWait, now: time.Now, sleep: sleepContext,
 		cache: cache, cachePolicy: policy,
@@ -136,6 +137,8 @@ func NewClient(cfg Config) (*Client, error) {
 // delete stored health measurements. Callers should cancel active work before
 // closing during shutdown.
 func (c *Client) Close() error {
+	c.importGate <- struct{}{}
+	defer func() { <-c.importGate }()
 	c.gate <- struct{}{}
 	defer func() { <-c.gate }()
 	if c.closed {
