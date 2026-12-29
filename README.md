@@ -39,6 +39,7 @@ This project is **not affiliated with, endorsed by, or sponsored by Garmin**. Ga
 - `analyze_daily_activity`: daily steps, configured step-goal completion and calorie breakdown.
 - `compare_daily_activity`: signed daily step and calorie changes against an explicit reference date.
 - `analyze_weekly_activity`: Monday–Sunday step and calorie totals, averages and measurement coverage.
+- `compare_weekly_activity`: weekly step/calorie total and daily-average changes with explicit measurement coverage.
 - `get_daily_sleep`: sleep measurements for one date.
 - `get_daily_hrv`: selected HRV summary measurements for one date.
 - `get_daily_spo2`: selected blood oxygen saturation measurements for one date.
@@ -91,13 +92,15 @@ Duration and target values retain Garmin's encodings: TIME uses seconds, DISTANC
 
 `analyze_weekly_activity` accepts `{"date":"2027-01-01"}` for the Monday–Sunday Garmin calendar week containing that date (`2026-12-28` through `2027-01-03` in this example). It returns seven chronological daily analyses, `calendar_days: 7`, `source_days`, and statistics for steps and total/active/basal kcal: `measured_days`, `total` and `daily_average`. Each total covers only measured days and each average divides by that metric's measured days, so partial coverage is explicit. No measurements means null total/average; measured zero counts as data. At most seven daily-summary reads reuse the existing persistent cache, including when a different anchor selects the same week. Failed reads, invalid data and numeric overflow return sanitized errors without partial output. Weeks crossing beyond four-digit calendar years are rejected. No extrapolation, timezone conversion or archive traversal is performed.
 
+`compare_weekly_activity` accepts `{"baseline_date":"2026-12-29","date":"2027-01-06"}`. It returns both Monday–Sunday analyses plus per-metric `total` and `daily_average` changes (`absolute = current - baseline`, `percent = absolute / baseline * 100`). `measured_days_equal` compares coverage counts; it does not imply complete weeks. Totals retain their measured-day coverage without normalization, and averages use each metric's own measured days. Missing operands give null changes; zero reference values or nonrepresentable percentages give null percent while preserving absolute changes. Anchors may be in either order or select the same week. At most fourteen daily reads share the existing cache; same-week anchors use seven reads even without cache. Errors return no partial comparison. No extrapolation, timezone conversion or archive traversal is performed.
+
 ### Planned
 
 | Area | Intended capability |
 | --- | --- |
 | Data coverage | MCP HRV range tools and detailed readings; raw heart rate readings; raw SpO2 readings |
 | Synchronization | Refresh of remaining health/detail/workout archives; activity-summary and sleep refresh are available below |
-| Insights | Other daily metrics; weekly comparisons; monthly and yearly comparisons and period analyses through read-only MCP tools |
+| Insights | Other daily metrics; monthly and yearly comparisons and period analyses through read-only MCP tools |
 | Remote access | Real-provider and ChatGPT acceptance testing of the implemented OAuth resource server |
 | Self-hosting | Distroless Docker image, Coolify guidance, and an installation guide |
 
