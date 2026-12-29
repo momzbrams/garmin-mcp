@@ -329,6 +329,11 @@ func (r *syntheticReader) StressSummaries(context.Context, string, string) ([]ga
 	return []garmin.StressSummary{{CalendarDate: "2026-12-29"}}, nil
 }
 
+func (r *syntheticReader) DailyHeartRate(context.Context, string) (*garmin.HeartRate, error) {
+	r.calls.Add(1)
+	return &garmin.HeartRate{CalendarDate: &garmin.LocalCalendarDate{LocalDate: "2026-12-29"}}, nil
+}
+
 type bearerTransport struct{ base http.RoundTripper }
 
 func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -367,10 +372,10 @@ func TestAuthenticatedMCPIntegration(t *testing.T) {
 		t.Fatal("unexpected identity")
 	}
 	tools, err := session.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 8 {
+	if err != nil || len(tools.Tools) != 9 {
 		t.Fatal("tool discovery failed")
 	}
-	for _, name := range []string{"get_daily_summary", "get_daily_sleep", "get_daily_hrv"} {
+	for _, name := range []string{"get_daily_summary", "get_daily_sleep", "get_daily_hrv", "get_daily_heart_rate"} {
 		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: map[string]any{"date": "2026-12-29"}})
 		if err != nil || result.IsError {
 			t.Fatalf("authenticated invocation failed: %v", err)
@@ -406,7 +411,7 @@ func TestAuthenticatedMCPIntegration(t *testing.T) {
 	if err != nil || stressResult.IsError {
 		t.Fatalf("authenticated stress invocation failed: %v", err)
 	}
-	if reader.calls.Load() != 8 || issuer.calls.Load() < 10 {
+	if reader.calls.Load() != 9 || issuer.calls.Load() < 11 {
 		t.Fatal("missing per-request authorization or invocations")
 	}
 	body := `{"jsonrpc":"2.0","id":99,"method":"initialize","params":{"padding":"` + strings.Repeat("x", 65<<10) + `"}}`
@@ -421,7 +426,7 @@ func TestAuthenticatedMCPIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	oversizedResponse.Body.Close()
-	if oversizedResponse.StatusCode != http.StatusRequestEntityTooLarge || reader.calls.Load() != 8 {
+	if oversizedResponse.StatusCode != http.StatusRequestEntityTooLarge || reader.calls.Load() != 9 {
 		t.Fatal("oversized MCP request was not rejected before tool invocation")
 	}
 	response, err := httpServer.Client().Get(httpServer.URL + "/mcp")

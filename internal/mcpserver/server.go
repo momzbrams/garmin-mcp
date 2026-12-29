@@ -18,6 +18,7 @@ type HealthReader interface {
 	DailySummary(context.Context, string) (*garmin.DailySummary, error)
 	DailySleep(context.Context, string) (*garmin.Sleep, error)
 	DailyHRV(context.Context, string) (*garmin.HRV, error)
+	DailyHeartRate(context.Context, string) (*garmin.HeartRate, error)
 	SleepSummaries(context.Context, string, string) ([]garmin.Sleep, error)
 	BodyBatteryReports(context.Context, string, string) ([]garmin.BodyBatteryReport, error)
 	WeightEntries(context.Context, string, string) ([]garmin.WeightEntry, error)
@@ -42,6 +43,11 @@ type SleepOutput struct {
 type HRVOutput struct {
 	Date string      `json:"date"`
 	Data *garmin.HRV `json:"data"`
+}
+
+type HeartRateOutput struct {
+	Date string            `json:"date"`
+	Data *garmin.HeartRate `json:"data"`
 }
 
 type DateRangeInput struct {
@@ -218,6 +224,17 @@ func New(reader HealthReader) *mcp.Server {
 			data = []garmin.StressSummary{}
 		}
 		return nil, StressSummariesOutput{StartDate: input.StartDate, EndDate: input.EndDate, Data: data}, publicError(err)
+	})
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "get_daily_heart_rate",
+		Description: "Read Garmin daily heart rate minimum, maximum, resting rate, trailing seven-day average resting rate and configured high/low abnormal-rate thresholds, in bpm. Thresholds are settings, not diagnoses. Uses calendarDate.localDate without timezone conversion. Missing measurements are unavailable, not zero. Reuses the local cache; excludes raw readings, timestamps, identifiers and GPS.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input DateInput) (*mcp.CallToolResult, HeartRateOutput, error) {
+		if !validDate(input.Date) {
+			return nil, HeartRateOutput{}, garmin.ErrInvalidDate
+		}
+		data, err := reader.DailyHeartRate(ctx, input.Date)
+		return nil, HeartRateOutput{Date: input.Date, Data: data}, publicError(err)
 	})
 	return server
 }

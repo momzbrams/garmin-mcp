@@ -20,6 +20,7 @@ This project is **not affiliated with, endorsed by, or sponsored by Garmin**. Ga
 - **Weight entries:** all weight and selected body composition measurements for up to 364 inclusive local calendar dates; multiple entries per day are preserved.
 - **VO2 max summaries:** numerical generic, cycling and rowing measurements over up to 31 inclusive dates (local request limit).
 - **Stress summaries:** daily overall stress levels and high, medium, low and rest durations in seconds over up to 28 inclusive calendar dates.
+- **Daily heart rate:** minimum, maximum, resting rate, trailing seven-day average resting rate and configured high/low thresholds from the dedicated official endpoint.
 - **Daily HRV:** selected overnight summary measurements (weekly average, last-night average, highest five-minute average, and numerical baseline) from the official single-date HRV endpoint.
 - **Automatic token management:** API key exchange, an in-memory bearer token cache, proactive renewal, and one renewal after a rejected token.
 - **Bounded upstream requests:** serialized access, timeouts, cancellation, limited retries, and respect for upstream `Retry-After` cooldowns across operations.
@@ -32,6 +33,7 @@ This project is **not affiliated with, endorsed by, or sponsored by Garmin**. Ga
 - `get_daily_summary`: selected health measurements for one date.
 - `get_daily_sleep`: sleep measurements for one date.
 - `get_daily_hrv`: selected HRV summary measurements for one date.
+- `get_daily_heart_rate`: selected heart rate measurements and configured thresholds for one date.
 - `get_sleep_summaries`: sleep measurements for 1–31 inclusive calendar dates.
 - `get_body_battery_reports`: daily Body Battery charged and drained amounts for 1–31 inclusive calendar dates.
 - `get_weight_entries`: weight and selected body composition measurements for 1–364 inclusive calendar dates.
@@ -52,11 +54,13 @@ All tools return structured JSON and text, reuse the existing client cache, are 
 
 `get_stress_summaries` returns `{start_date, end_date, data: [{calendarDate, values: {...}}]}` from the official daily stress statistics endpoint. Only `overallStressLevel`, `highStressDuration`, `mediumStressDuration`, `lowStressDuration` and `restStressDuration` are retained. Durations are seconds; the overall level is passed through without interpretation or conversion. Unknown metric keys are excluded, including those with numeric values; absent/null values remain unavailable and a measured zero remains zero. Missing/null `values` is omitted, an empty object remains empty, and sparse days are not filled.
 
+`get_daily_heart_rate` returns `{date, data: {calendarDate: {localDate}, ...}}` from the official daily heart rate endpoint. Its `calendarDate` follows Garmin's `ConnectDate` object, retaining only `localDate`; the UTC date-time field is excluded. Available scalar fields are `maxHeartRate`, `minHeartRate`, `restingHeartRate`, `lastSevenDaysAvgRestingHeartRate`, `abnormalHrThresholdValue` and `lowAbnormalHrThresholdValue`, in bpm. Thresholds are configured settings, not diagnoses. Raw and flagged readings, descriptors, timestamps, identifiers, GPS and unknown fields are excluded from responses and cache. Missing/null dates and measurements remain unavailable; a successful empty object remains empty.
+
 ### Planned
 
 | Area | Intended capability |
 | --- | --- |
-| Data coverage | HRV ranges and detailed readings; dedicated heart rate, SpO2, and activity endpoints |
+| Data coverage | HRV ranges and detailed readings; raw heart rate readings; dedicated SpO2 and activity endpoints |
 | Synchronization | Batched requests, paginated activities, and resumable historical imports |
 | Insights | Daily, weekly, monthly, and yearly comparisons through read-only MCP tools |
 | Remote access | Real-provider and ChatGPT acceptance testing of the implemented OAuth resource server |

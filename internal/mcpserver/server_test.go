@@ -163,6 +163,11 @@ func fixtureClient(t *testing.T) (*garmin.Client, *atomic.Int64) {
 			} else {
 				fmt.Fprint(w, "]")
 			}
+		case "/wellness-service/wellness/dailyHeartRate":
+			if r.URL.Query().Get("date") != date || len(r.URL.Query()) != 1 {
+				t.Error("incorrect heart rate query")
+			}
+			fmt.Fprintf(w, `{"calendarDate":{"localDate":%q,"date":"private-time"},"maxHeartRate":180,"minHeartRate":0,"restingHeartRate":55,"lastSevenDaysAvgRestingHeartRate":56,"abnormalHrThresholdValue":120,"lowAbnormalHrThresholdValue":null,"heartRateValues":[[123,55]],"abnormalHRValuesArray":[[123,180]],"heartRateValueDescriptors":[{"key":"private"}],"gps":{"latitude":45},"userProfilePK":123,"startTimestampGMT":{"date":"private-time"}}`, date)
 		case "/sleep-service/sleep/dailySleep":
 			fmt.Fprintf(w, `{"calendarDate":%q,"sleepTimeSeconds":28800,"gps":{"longitude":-73}}`, date)
 		case "/sleep-service/sleep/dailySleepSummariesByDate":
@@ -218,7 +223,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Tools) != 8 {
+	if len(list.Tools) != 9 {
 		t.Fatalf("got %d tools", len(list.Tools))
 	}
 	found := map[string]bool{}
@@ -228,7 +233,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 			t.Fatalf("missing schemas/annotations for %s", tool.Name)
 		}
 	}
-	if !found["get_daily_summary"] || !found["get_daily_sleep"] || !found["get_sleep_summaries"] || !found["get_daily_hrv"] || !found["get_body_battery_reports"] || !found["get_weight_entries"] || !found["get_vo2_max_summaries"] || !found["get_stress_summaries"] {
+	if !found["get_daily_summary"] || !found["get_daily_sleep"] || !found["get_sleep_summaries"] || !found["get_daily_hrv"] || !found["get_body_battery_reports"] || !found["get_weight_entries"] || !found["get_vo2_max_summaries"] || !found["get_stress_summaries"] || !found["get_daily_heart_rate"] {
 		t.Fatalf("unexpected tools: %v", found)
 	}
 	for _, tc := range []struct {
@@ -262,6 +267,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 		}
 	}
 	exerciseDailyHRV(t, ctx, session)
+	exerciseDailyHeartRate(t, ctx, session)
 	exerciseSleepSummaries(t, ctx, session)
 	exerciseBodyBatteryReports(t, ctx, session)
 	exerciseWeightEntries(t, ctx, session)
@@ -276,7 +282,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 		}
 	}
 	for _, date := range []string{"2026-12-28", "2026-12-27"} {
-		for _, tool := range []string{"get_daily_summary", "get_daily_hrv"} {
+		for _, tool := range []string{"get_daily_summary", "get_daily_hrv", "get_daily_heart_rate"} {
 			result, err := session.CallTool(ctx, &mcp.CallToolParams{
 				Name: tool, Arguments: map[string]any{"date": date},
 			})
@@ -312,7 +318,7 @@ func TestHTTPIntegration(t *testing.T) {
 	}
 	defer session.Close()
 	exerciseSession(t, ctx, session)
-	if reads.Load() != 36 { // Thirty ranges, three daily successes, two daily absences, one shared 429 cooldown.
+	if reads.Load() != 38 { // Thirty ranges, four daily successes, three daily absences, one shared 429 cooldown.
 		t.Fatalf("upstream reads=%d; cache or validation failed", reads.Load())
 	}
 }
