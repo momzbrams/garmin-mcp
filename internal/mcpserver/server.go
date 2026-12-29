@@ -25,6 +25,7 @@ type HealthReader interface {
 	WeightEntries(context.Context, string, string) ([]garmin.WeightEntry, error)
 	VO2MaxSummaries(context.Context, string, string) ([]garmin.VO2MaxSummary, error)
 	StressSummaries(context.Context, string, string) ([]garmin.StressSummary, error)
+	SearchActivities(context.Context, garmin.ActivitySearch) ([]garmin.Activity, error)
 }
 
 type DateInput struct {
@@ -253,6 +254,7 @@ func New(reader HealthReader) *mcp.Server {
 		data, err := reader.DailySpO2(ctx, input.Date)
 		return nil, SpO2Output{Date: input.Date, Data: data}, publicError(err)
 	})
+	addActivitySearchTool(server, reader)
 	return server
 }
 

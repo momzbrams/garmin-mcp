@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -152,6 +153,28 @@ func fixtureClient(t *testing.T) (*garmin.Client, *atomic.Int64) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
+		case "/activitylist-service/activities/search/activities":
+			query := r.URL.Query()
+			start, _ := strconv.Atoi(query.Get("start"))
+			limit, _ := strconv.Atoi(query.Get("limit"))
+			if len(query) != 7 || query.Get("endDate") == "" || query.Get("sortBy") != "startLocal" || query.Get("sortOrder") != "desc" || query.Get("excludeChildren") != "true" {
+				t.Error("incorrect activity search query")
+			}
+			count := min(limit, 3-start)
+			if start == garmin.MaxActivityOffset {
+				count = 1
+			}
+			if date == "2026-11-01" {
+				count = 0
+			}
+			fmt.Fprint(w, "[")
+			for i := 0; i < count; i++ {
+				if i > 0 {
+					fmt.Fprint(w, ",")
+				}
+				fmt.Fprintf(w, `{"activityId":%d,"startTimeLocal":%q,"activityType":{"typeId":1,"typeKey":"running","parentTypeId":17,"label":"private"},"distance":5000.5,"duration":1800.25,"calories":0,"averageHR":140.5,"maxPower":null,"steps":6000,"startLatitude":45,"endLongitude":-73,"ownerId":123,"activityName":"private","description":"private","locationName":"private","comments":[{"text":"private"}],"gps":{"latitude":45},"startTimeGMT":"private-time","polyline":"private"}`, 100+start+i, date+" 23:59:59")
+			}
+			fmt.Fprint(w, "]")
 		case "/usersummary-service/usersummary/daily":
 			fmt.Fprintf(w, `{"calendarDate":%q,"totalSteps":4321,"latitude":45,"displayName":"private fixture"}`, date)
 		case "/wellness-service/wellness/bodyBattery/reports/daily":
@@ -231,7 +254,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Tools) != 10 {
+	if len(list.Tools) != 11 {
 		t.Fatalf("got %d tools", len(list.Tools))
 	}
 	found := map[string]bool{}
@@ -241,7 +264,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 			t.Fatalf("missing schemas/annotations for %s", tool.Name)
 		}
 	}
-	if !found["get_daily_summary"] || !found["get_daily_sleep"] || !found["get_sleep_summaries"] || !found["get_daily_hrv"] || !found["get_body_battery_reports"] || !found["get_weight_entries"] || !found["get_vo2_max_summaries"] || !found["get_stress_summaries"] || !found["get_daily_heart_rate"] || !found["get_daily_spo2"] {
+	if !found["get_daily_summary"] || !found["get_daily_sleep"] || !found["get_sleep_summaries"] || !found["get_daily_hrv"] || !found["get_body_battery_reports"] || !found["get_weight_entries"] || !found["get_vo2_max_summaries"] || !found["get_stress_summaries"] || !found["get_daily_heart_rate"] || !found["get_daily_spo2"] || !found["search_activities"] {
 		t.Fatalf("unexpected tools: %v", found)
 	}
 	for _, tc := range []struct {
@@ -277,6 +300,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	exerciseDailyHRV(t, ctx, session)
 	exerciseDailyHeartRate(t, ctx, session)
 	exerciseDailySpO2(t, ctx, session)
+	exerciseSearchActivities(t, ctx, session)
 	exerciseSleepSummaries(t, ctx, session)
 	exerciseBodyBatteryReports(t, ctx, session)
 	exerciseWeightEntries(t, ctx, session)
@@ -304,6 +328,14 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 			}
 		}
 	}
+	limited, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "search_activities", Arguments: map[string]any{"start_date": "2026-12-27", "end_date": "2026-12-27"}})
+	if err != nil || !limited.IsError {
+		t.Fatal("expected activity rate limit tool error")
+	}
+	limitedBody, _ := json.Marshal(limited)
+	if strings.Contains(string(limitedBody), "private") || strings.Contains(string(limitedBody), "synthetic-key") {
+		t.Fatal("activity rate limit leaked private data")
+	}
 	if result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "unknown"}); err == nil && !result.IsError {
 		t.Fatal("unknown tool accepted")
 	}
@@ -327,7 +359,7 @@ func TestHTTPIntegration(t *testing.T) {
 	}
 	defer session.Close()
 	exerciseSession(t, ctx, session)
-	if reads.Load() != 40 { // Thirty ranges, five daily successes, four daily absences, one shared 429 cooldown.
+	if reads.Load() != 49 { // Previous 40 reads plus eight activity pages and one activity absence.
 		t.Fatalf("upstream reads=%d; cache or validation failed", reads.Load())
 	}
 }

@@ -243,11 +243,22 @@ func (s *jsonCache) save(ctx context.Context, entry cacheEntry) error {
 
 // healthData constrains persistence to the explicitly allowlisted models.
 type healthData interface {
-	DailySummary | Sleep | []Sleep | HRV | []BodyBatteryReport | []WeightEntry | []VO2MaxSummary | []StressSummary | HeartRate | SpO2
+	DailySummary | Sleep | []Sleep | HRV | []BodyBatteryReport | []WeightEntry | []VO2MaxSummary | []StressSummary | HeartRate | SpO2 | []Activity
 }
 
-func readHealth[T healthData](ctx context.Context, c *Client, req cacheRequest, path string, query url.Values) (T, error) {
+func readHealth[T healthData](ctx context.Context, c *Client, req cacheRequest, path string, query url.Values, checks ...func(T) bool) (T, error) {
 	var result T
+	valid := func(value T) bool {
+		if !validHealthDates(value, req) {
+			return false
+		}
+		for _, check := range checks {
+			if !check(value) {
+				return false
+			}
+		}
+		return true
+	}
 	ctx, cancel := context.WithTimeout(ctx, c.operationTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -273,7 +284,7 @@ func readHealth[T healthData](ctx context.Context, c *Client, req cacheRequest, 
 			if entry.Missing {
 				return result, ErrNoData
 			}
-			if decodeData(entry.Data, &result) == nil && validHealthDates(result, req) {
+			if decodeData(entry.Data, &result) == nil && valid(result) {
 				return result, nil
 			}
 			// Discard partially decoded corrupt data before a new fetch.
@@ -288,7 +299,7 @@ func readHealth[T healthData](ctx context.Context, c *Client, req cacheRequest, 
 	if err != nil && err != ErrNoData {
 		return *new(T), err
 	}
-	if err == nil && !validHealthDates(result, req) {
+	if err == nil && !valid(result) {
 		return *new(T), ErrInvalidResponse
 	}
 	if c.cache != nil {
@@ -307,8 +318,8 @@ func readHealth[T healthData](ctx context.Context, c *Client, req cacheRequest, 
 	return result, err
 }
 
-// Calendar dates are the only string field we persist. Verify their format and
-// requested bounds so this field cannot carry free text or unrelated periods.
+// Verify dates and the bounded activity time/type strings before persistence,
+// so these fields cannot carry free text or unrelated periods.
 // Missing dates are preserved for compatibility with optional upstream fields.
 func validHealthDates[T healthData](data T, req cacheRequest) bool {
 	valid := func(date string) bool {
@@ -319,6 +330,12 @@ func validHealthDates[T healthData](data T, req cacheRequest) bool {
 		return err == nil && date >= req.start && date <= req.end
 	}
 	switch value := any(data).(type) {
+	case []Activity:
+		for _, item := range value {
+			if !validActivity(item, req.start, req.end) {
+				return false
+			}
+		}
 	case DailySummary:
 		return valid(value.CalendarDate)
 	case Sleep:
