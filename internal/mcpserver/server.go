@@ -261,6 +261,7 @@ func New(reader HealthReader) *mcp.Server {
 	addActivityDetailsTool(server, reader)
 	addActivityTypesTool(server, reader)
 	addActivityWorkoutsTool(server, reader)
+	addDailyActivityAnalysisTool(server, reader)
 	return server
 }
 

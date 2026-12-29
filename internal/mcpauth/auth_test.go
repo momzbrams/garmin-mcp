@@ -397,10 +397,10 @@ func TestAuthenticatedMCPIntegration(t *testing.T) {
 		t.Fatal("unexpected identity")
 	}
 	tools, err := session.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 14 {
+	if err != nil || len(tools.Tools) != 15 {
 		t.Fatal("tool discovery failed")
 	}
-	for _, name := range []string{"get_daily_summary", "get_daily_sleep", "get_daily_hrv", "get_daily_heart_rate", "get_daily_spo2"} {
+	for _, name := range []string{"get_daily_summary", "get_daily_sleep", "get_daily_hrv", "get_daily_heart_rate", "get_daily_spo2", "analyze_daily_activity"} {
 		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: map[string]any{"date": "2026-12-29"}})
 		if err != nil || result.IsError {
 			t.Fatalf("authenticated invocation failed: %v", err)
@@ -452,7 +452,7 @@ func TestAuthenticatedMCPIntegration(t *testing.T) {
 	if err != nil || workoutsResult.IsError {
 		t.Fatalf("authenticated workouts call failed: %v", err)
 	}
-	if reader.calls.Load() != 14 || issuer.calls.Load() < 16 {
+	if reader.calls.Load() != 15 || issuer.calls.Load() < 17 {
 		t.Fatal("missing per-request authorization or invocations")
 	}
 	body := `{"jsonrpc":"2.0","id":99,"method":"initialize","params":{"padding":"` + strings.Repeat("x", 65<<10) + `"}}`
@@ -467,7 +467,7 @@ func TestAuthenticatedMCPIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	oversizedResponse.Body.Close()
-	if oversizedResponse.StatusCode != http.StatusRequestEntityTooLarge || reader.calls.Load() != 14 {
+	if oversizedResponse.StatusCode != http.StatusRequestEntityTooLarge || reader.calls.Load() != 15 {
 		t.Fatal("oversized MCP request was not rejected before tool invocation")
 	}
 	response, err := httpServer.Client().Get(httpServer.URL + "/mcp")
