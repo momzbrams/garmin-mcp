@@ -16,6 +16,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/momzbrams/garmin-mcp/internal/garmin"
+	"github.com/momzbrams/garmin-mcp/internal/mcpauth"
 	"github.com/momzbrams/garmin-mcp/internal/mcpserver"
 )
 
@@ -32,8 +33,8 @@ func main() {
 func run(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("garmin-mcp", flag.ContinueOnError)
 	flags.SetOutput(io.Discard) // Invalid arguments may contain private values.
-	transport := flags.String("transport", "stdio", "stdio or http (local only)")
-	listen := flags.String("listen", "127.0.0.1:8080", "HTTP loopback IP and port")
+	transport := flags.String("transport", "stdio", "stdio or http")
+	listen := flags.String("listen", "127.0.0.1:8080", "HTTP bind IP and port; remote requires OAuth configuration")
 	parseErr := flags.Parse(args)
 	if errors.Is(parseErr, flag.ErrHelp) {
 		flags.SetOutput(os.Stderr)
@@ -46,8 +47,28 @@ func run(ctx context.Context, args []string) error {
 	if *transport != "stdio" && *transport != "http" {
 		return errors.New("transport must be stdio or http")
 	}
-	if *transport == "http" && !loopbackAddress(*listen) {
-		return errors.New("HTTP requires a literal loopback IP and port until remote authentication is implemented")
+	var access *mcpauth.Access
+	if *transport == "http" {
+		cfg := mcpauth.Config{
+			ResourceURL:      os.Getenv("MCP_PUBLIC_URL"),
+			IssuerURL:        os.Getenv("MCP_OAUTH_ISSUER"),
+			IntrospectionURL: os.Getenv("MCP_OAUTH_INTROSPECTION_URL"),
+			ClientID:         os.Getenv("MCP_OAUTH_CLIENT_ID"),
+			ClientSecret:     os.Getenv("MCP_OAUTH_CLIENT_SECRET"),
+			OwnerSubject:     os.Getenv("MCP_OAUTH_OWNER_SUBJECT"),
+		}
+		configured := cfg.ResourceURL != "" || cfg.IssuerURL != "" || cfg.IntrospectionURL != "" ||
+			cfg.ClientID != "" || cfg.ClientSecret != "" || cfg.OwnerSubject != ""
+		if configured {
+			var err error
+			access, err = mcpauth.New(cfg)
+			if err != nil {
+				return mcpauth.ErrConfig
+			}
+			defer access.Close()
+		} else if !loopbackAddress(*listen) {
+			return errors.New("non-loopback HTTP requires complete private MCP OAuth configuration")
+		}
 	}
 	client, err := garmin.NewClient(garmin.Config{
 		APIKey:   os.Getenv("GARMIN_API_KEY"),
@@ -65,14 +86,25 @@ func run(ctx context.Context, args []string) error {
 		}
 		return nil
 	}
-	mux := http.NewServeMux()
-	mux.Handle("/mcp", mcpserver.LocalHTTPHandler(server))
+	var handler http.Handler
+	if access != nil {
+		// The OAuth wrapper pins Host to the public URL, including when a
+		// trusted reverse proxy forwards to a loopback listener.
+		streamable := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server },
+			&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true,
+				DisableLocalhostProtection: true, MaxRequestBodyBytes: 64 << 10})
+		handler = access.Handler(streamable)
+	} else {
+		mux := http.NewServeMux()
+		mux.Handle("/mcp", mcpserver.LocalHTTPHandler(server))
+		handler = mux
+	}
 	listener, err := net.Listen("tcp", *listen)
 	if err != nil {
 		return errors.New("HTTP listener unavailable")
 	}
 	httpServer := &http.Server{
-		Handler: mux, ReadHeaderTimeout: 5 * time.Second,
+		Handler: handler, ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 15 * time.Second, WriteTimeout: 100 * time.Second,
 		IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10,
 		BaseContext: func(net.Listener) context.Context { return ctx },

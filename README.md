@@ -4,7 +4,7 @@
 
 Garmin MCP is an independent, MIT-licensed project building a read-only [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for the **official Garmin Connect Personal API**. Its goal is to help you explore your own health, sleep, recovery, and training data through ChatGPT while keeping Garmin credentials on your own server.
 
-**Early development:** the Go client, persistent cache, and runnable MCP server are validated with local synthetic fixtures. STDIO and local Streamable HTTP expose daily health and sleep tools. Remote authentication, Docker packaging, and a real ChatGPT connection remain unvalidated; this revision is for local development, not production.
+**Early development:** the Go client, persistent cache, and runnable MCP server are validated with local synthetic fixtures. STDIO and local Streamable HTTP expose daily health and sleep tools. OAuth resource protection is also tested locally; a real identity provider, Docker packaging, and a real ChatGPT connection remain unvalidated; this revision is for local development, not production.
 
 This project is **not affiliated with, endorsed by, or sponsored by Garmin**. Garmin and related product names belong to their respective owners.
 
@@ -36,7 +36,7 @@ Both require `{"date":"YYYY-MM-DD"}`, return structured JSON and text, and reuse
 | Data coverage | Dedicated HRV, heart rate, SpO2, Body Battery, weight, VO2 max, and activity endpoints |
 | Synchronization | Batched requests, paginated activities, and resumable historical imports |
 | Insights | Daily, weekly, monthly, and yearly comparisons through read-only MCP tools |
-| Remote access | Authentication compatible with ChatGPT, separate from Garmin credentials |
+| Remote access | Real-provider and ChatGPT acceptance testing of the implemented OAuth resource server |
 | Self-hosting | Distroless Docker image, Coolify guidance, and an installation guide |
 
 These are roadmap items, not features available in this revision. No writes to Garmin data, GPS route storage, Garmin account passwords, scraping, or unofficial endpoints are in scope.
@@ -62,7 +62,7 @@ The target architecture adds the MCP and storage layers:
 ChatGPT / MCP client
         │
         ▼
-Authenticated MCP server [planned]
+OAuth-protected MCP server [implemented; provider setup required]
         │
         ▼
 Read-only tools + comparisons [planned]
@@ -176,7 +176,38 @@ For local Streamable HTTP:
 ./bin/garmin-mcp -transport=http -listen=127.0.0.1:8080
 ```
 
-The MCP endpoint is `http://127.0.0.1:8080/mcp`. This mode is stateless and requires a literal loopback IP for the listener; browser requests with a foreign Origin or Host are rejected. It has **no remote authentication**. Do not publish it through a proxy or tunnel. STDIO reserves stdout for MCP messages; startup failures go to stderr. SIGINT/SIGTERM stop the server.
+The MCP endpoint is `http://127.0.0.1:8080/mcp`. Without OAuth configuration this mode is stateless and requires a literal loopback IP for the listener; browser requests with a foreign Origin or Host are rejected. Do not publish this unauthenticated mode through a proxy or tunnel. STDIO reserves stdout for MCP messages; startup failures go to stderr. SIGINT/SIGTERM stop the server.
+
+## OAuth-protected HTTP
+
+The server can act as an OAuth resource server for a **separate trusted authorization server**. It does not issue tokens, collect login passwords, or implement consent screens. It uses the official MCP SDK bearer middleware, RFC 9728 discovery, and HTTPS RFC 7662 introspection. No additional dependencies are required.
+
+Set all six variables privately on the server. A partial configuration fails startup, including on loopback; absent configuration preserves the local-only mode.
+
+| Variable | Value |
+| --- | --- |
+| `MCP_PUBLIC_URL` | Exact canonical HTTPS MCP resource, e.g. `https://garmin-mcp.nevivo.ca/mcp`; path must be `/mcp` |
+| `MCP_OAUTH_ISSUER` | Exact HTTPS authorization server issuer identifier |
+| `MCP_OAUTH_INTROSPECTION_URL` | HTTPS RFC 7662 endpoint on the same origin as the issuer |
+| `MCP_OAUTH_CLIENT_ID` | Private resource-server introspection client ID |
+| `MCP_OAUTH_CLIENT_SECRET` | Secret for that introspection client; supplied through host secret management |
+| `MCP_OAUTH_OWNER_SUBJECT` | Exact stable `sub` of the only owner permitted to read this installation |
+
+These credentials differ from both the Garmin key and ChatGPT's OAuth client. Introspection uses `client_secret_basic`. The provider must return `active: true`, matching `iss` and owner `sub`, an `aud` string or array containing the exact `MCP_PUBLIC_URL`, `token_type: "Bearer"`, future integer `exp`, and a space-separated `scope` including `garmin:read`. A future `nbf` is rejected. Providers omitting these fields need configuration before they can be used.
+
+Every protected request is introspected; tokens are neither cached nor written to disk. Introspection has a five-second timeout, an eight-request concurrency bound, a 64 KiB response limit, and no retries or redirects. Revoked tokens, wrong owners/audiences/issuers, missing scopes, malformed responses, and provider outages fail closed. Remote authentication never forwards the MCP bearer token to Garmin.
+
+The public discovery URLs are `/.well-known/oauth-protected-resource/mcp` and `/.well-known/oauth-protected-resource`. Unauthenticated `/mcp` requests return a `401` discovery challenge. Query-string authentication is rejected; send tokens only in the Authorization header. Unknown Host and foreign Origin values are rejected; forwarded headers cannot change the canonical URL.
+
+With complete OAuth configuration, the listener may bind to a container interface:
+
+```sh
+./bin/garmin-mcp -transport=http -listen=0.0.0.0:8080
+```
+
+Terminate public HTTPS at a trusted reverse proxy, preserve the public Host, and restrict the backend HTTP port to that proxy on a private network. Do not expose the plaintext backend port. Keep proxy logs free of Authorization headers and request bodies. This revision prepares authenticated transport but does not deploy it.
+
+The identity provider must supply its own OAuth/OIDC discovery and authorization-code flow with PKCE S256, support the resource indicator, and allow ChatGPT client registration or a predefined client. Follow [OpenAI's authentication requirements](https://developers.openai.com/plugins/build/auth) and the [MCP authorization specification](https://modelcontextprotocol.io/specification/latest/basic/authorization). These provider capabilities and the complete ChatGPT linking flow still require real acceptance testing.
 
 ## Docker installation
 
@@ -186,15 +217,15 @@ The planned distribution is a distroless Go container with a persistent JSON dat
 
 ## Connecting ChatGPT
 
-**Not available in this revision.** The local MCP endpoint and two tools are implemented, but remote authentication and an end-to-end ChatGPT connection have not been validated.
+**Real connection not yet validated.** The MCP endpoint, tools, OAuth resource metadata and bearer protection are implemented and tested against local synthetic fixtures. An external identity provider and a real ChatGPT linking flow still need configuration and acceptance testing.
 
 The intended connection uses Streamable HTTP over HTTPS, with access restricted to the installation owner. Garmin authentication and MCP authentication are separate: a Garmin Personal API key is not a ChatGPT login credential and must never be entered into a conversation or an MCP connection URL.
 
-Once the authenticated server exists, the connection guide will cover endpoint verification with MCP Inspector, adding the server in ChatGPT, authorization, and a real conversation test. Custom server access depends on account and workspace policies. Consult [OpenAI's current connection documentation](https://developers.openai.com/plugins/deploy/connect-chatgpt) for platform requirements; it is not an installation guide for this unfinished server.
+The final connection guide will cover endpoint verification with MCP Inspector, adding the server in ChatGPT, authorization, and a real conversation test. Custom server access depends on account and workspace policies. Consult [OpenAI's current connection documentation](https://developers.openai.com/plugins/deploy/connect-chatgpt) for platform requirements; it is not an installation guide for this unfinished server.
 
 ## Limitations
 
-- **Incomplete product:** batched synchronization, historical import, analyses, remote authentication, Docker packaging, and ChatGPT integration remain to be built.
+- **Incomplete product:** batched synchronization, historical import, analyses, real-provider acceptance, Docker packaging, and ChatGPT integration remain to be built.
 - **Local validation only:** no authenticated Garmin test, China-region acceptance test, MCP Inspector session, or real ChatGPT acceptance test has been completed.
 - **API-dependent coverage:** Garmin may omit measurements or attributes shown in its app. Device support, available history, and API responses can vary. A complete history is not guaranteed.
 - **Rate limits:** Garmin does not publish a fixed numeric quota in its FAQ. Local pacing and retries cannot guarantee uninterrupted access.
@@ -209,12 +240,12 @@ The current client restricts upstream hosts, refuses redirects, limits response 
 - Keep Garmin keys and bearer tokens out of logs, Git, tool arguments, model responses, and screenshots. If a key is exposed, revoke it in Garmin Connect and create a replacement.
 - `.env`, `.env.*` (except `.env.example`), `cache/`, `data/`, and `secrets/` are ignored by Git. Ignore rules do not protect files placed elsewhere or data already tracked.
 - Keep your host, backups, and eventual storage volumes private. Restrict permissions and use encryption where appropriate.
-- Remote authentication has not been implemented. Do not expose a development service containing health data to the internet. Owner authorization and HTTPS must be validated before a remote release.
+- OAuth protection requires complete private configuration and a trusted external identity provider. Validate owner authorization and HTTPS before a remote release; the default local mode remains unauthenticated.
 - For a security report, use a private reporting channel provided by the repository host when available. Avoid public issues containing credentials, health records, or sensitive exploit details.
 
 ## Privacy
 
-**Self-hosting gives you control over the server; it does not make third-party processing local.** The current client sends requests directly to Garmin and contains no project telemetry or analytics. Health data is persisted to the optional JSON cache only when `CacheDir` is configured. Keys and tokens remain in process memory, and the current models exclude GPS coordinates, profile identifiers, free text, and unknown response fields.
+**Self-hosting gives you control over the server; it does not make third-party processing local.** The Garmin client sends requests directly to Garmin and contains no project telemetry or analytics. When OAuth is enabled, the server also sends incoming MCP access tokens to the configured identity provider for validation; no Garmin keys or health measurements are sent to that provider. Health data is persisted to the optional JSON cache only when `CacheDir` is configured. Keys and tokens remain in process memory, and the current models exclude GPS coordinates, profile identifiers, free text, and unknown response fields.
 
 When the ChatGPT integration is implemented and used, selected tool results will leave your host and be processed by OpenAI. Your deployment, reverse proxy, backups, and AI provider may each have their own logging and retention behavior. Review those settings and policies before sharing health data; this project does not promise zero retention or exclusion from model training.
 
