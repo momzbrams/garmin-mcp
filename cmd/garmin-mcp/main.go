@@ -41,6 +41,10 @@ func run(ctx context.Context, args []string) error {
 	importDetails := flags.Bool("import-activity-details", false, "import details from a completed activity-range archive, then exit")
 	importWorkouts := flags.Bool("import-activity-workouts", false, "import workouts from a completed activity-range archive, then exit")
 	maxItems := flags.Int("max-items", 5, "maximum activity detail/workout reads this run (1-20)")
+	refreshActivities := flags.Bool("refresh-activities", false, "refresh a targeted activity date range in a separate rolling catalog, then exit")
+	refreshStart := flags.String("refresh-start-date", "", "inclusive targeted refresh start date")
+	refreshEnd := flags.String("refresh-end-date", "", "inclusive targeted refresh end date")
+	refreshRevision := flags.Int64("refresh-revision", 0, "refresh revision: start at 1, resume unchanged, increment after completion")
 	importSleep := flags.Bool("import-sleep", false, "import bounded 31-date sleep history windows, then exit")
 	importSummary := flags.Bool("import-daily-summary", false, "import bounded daily summaries including steps and calories, then exit")
 	importHRV := flags.Bool("import-hrv", false, "import bounded daily HRV summaries and baselines, then exit")
@@ -72,7 +76,15 @@ func run(ctx context.Context, args []string) error {
 	if setFlags["max-items"] && !*importDetails && !*importWorkouts {
 		return errors.New("max-items requires an activity details or workouts import mode")
 	}
-	if *importWorkouts {
+	if !*refreshActivities && (setFlags["refresh-start-date"] || setFlags["refresh-end-date"] || setFlags["refresh-revision"]) {
+		return errors.New("refresh arguments require refresh-activities")
+	}
+	if *refreshActivities {
+		if *importDetails || *importWorkouts || *importActivities || *importActivityRange || *importSleep || *importSummary || *importHRV || *importBodyBattery || *importStress || *importHeartRate || *importSpO2 || *importWeight || *importVO2Max || *transport != "stdio" || setFlags["max-items"] || setFlags["max-batches"] ||
+			(garmin.ActivityRefreshQuery{StartDate: *startDate, EndDate: *endDate, RefreshStartDate: *refreshStart, RefreshEndDate: *refreshEnd, Revision: *refreshRevision, PageSize: *pageSize, MaxPages: *maxPages}).Validate() != nil {
+			return errors.New("invalid activity refresh arguments")
+		}
+	} else if *importWorkouts {
 		if *importDetails || *importActivities || *importActivityRange || *importSleep || *importSummary || *importHRV || *importBodyBattery || *importStress || *importHeartRate || *importSpO2 || *importWeight || *importVO2Max || *transport != "stdio" || setFlags["max-pages"] || setFlags["max-batches"] ||
 			(garmin.ActivityWorkoutsImportQuery{StartDate: *startDate, EndDate: *endDate, PageSize: *pageSize, MaxActivities: *maxItems}).Validate() != nil {
 			return errors.New("invalid activity workouts import arguments")
@@ -140,7 +152,7 @@ func run(ctx context.Context, args []string) error {
 			(garmin.ActivitySearch{StartDate: *startDate, EndDate: *endDate, Limit: *pageSize}).Validate() != nil {
 			return errors.New("invalid activity import arguments")
 		}
-	} else if !*importSleep && !*importSummary && !*importHRV && !*importBodyBattery && !*importStress && !*importHeartRate && !*importSpO2 && !*importWeight && !*importVO2Max && !*importActivityRange && !*importDetails && !*importWorkouts {
+	} else if !*importSleep && !*importSummary && !*importHRV && !*importBodyBattery && !*importStress && !*importHeartRate && !*importSpO2 && !*importWeight && !*importVO2Max && !*importActivityRange && !*importDetails && !*importWorkouts && !*refreshActivities {
 		invalidImportFlag := false
 		flags.Visit(func(f *flag.Flag) {
 			switch f.Name {
@@ -184,6 +196,11 @@ func run(ctx context.Context, args []string) error {
 		return errors.New("invalid private Garmin configuration or unavailable cache")
 	}
 	defer client.Close()
+	if *refreshActivities {
+		return runActivityRefresh(ctx, client, garmin.ActivityRefreshQuery{
+			StartDate: *startDate, EndDate: *endDate, RefreshStartDate: *refreshStart, RefreshEndDate: *refreshEnd, Revision: *refreshRevision, PageSize: *pageSize, MaxPages: *maxPages,
+		}, os.Stdout)
+	}
 	if *importWorkouts {
 		return runActivityWorkoutsImport(ctx, client, garmin.ActivityWorkoutsImportQuery{
 			StartDate: *startDate, EndDate: *endDate, PageSize: *pageSize, MaxActivities: *maxItems,

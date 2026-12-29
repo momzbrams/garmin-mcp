@@ -69,17 +69,21 @@ func (c *Client) SearchActivities(ctx context.Context, q ActivitySearch) ([]Acti
 	if err := q.Validate(); err != nil {
 		return nil, err
 	}
-	query := url.Values{
-		"startDate": {q.StartDate}, "endDate": {q.EndDate},
-		"start": {strconv.Itoa(q.Start)}, "limit": {strconv.Itoa(q.Limit)},
-		"sortBy": {"startLocal"}, "sortOrder": {"desc"}, "excludeChildren": {"true"},
-	}
+	query := activitySearchValues(q)
 	// Pagination is part of the dataset key; existing health cache keys remain
 	// unchanged. Dates still drive the common freshness policy.
 	req := cacheRequest{"activities-page:" + query.Encode(), q.StartDate, q.EndDate}
 	return readHealth[[]Activity](ctx, c, req,
 		"/activitylist-service/activities/search/activities", query,
 		func(items []Activity) bool { return len(items) <= q.Limit })
+}
+
+func activitySearchValues(q ActivitySearch) url.Values {
+	return url.Values{
+		"startDate": {q.StartDate}, "endDate": {q.EndDate},
+		"start": {strconv.Itoa(q.Start)}, "limit": {strconv.Itoa(q.Limit)},
+		"sortBy": {"startLocal"}, "sortOrder": {"desc"}, "excludeChildren": {"true"},
+	}
 }
 
 func validActivity(item Activity, startDate, endDate string) bool {
