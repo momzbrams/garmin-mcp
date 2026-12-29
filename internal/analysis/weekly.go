@@ -1,0 +1,122 @@
+package analysis
+
+import (
+	"math"
+	"time"
+
+	"github.com/momzbrams/garmin-mcp/internal/garmin"
+)
+
+type StepStatistics struct {
+	MeasuredDays int      `json:"measured_days"`
+	Total        *int64   `json:"total"`
+	DailyAverage *float64 `json:"daily_average"`
+}
+
+type CalorieStatistics struct {
+	MeasuredDays int      `json:"measured_days"`
+	Total        *float64 `json:"total"`
+	DailyAverage *float64 `json:"daily_average"`
+}
+
+// WeeklyActivity reports coverage per metric. Totals cover measured days only;
+// averages divide by that metric's measured days, never by missing dates.
+type WeeklyActivity struct {
+	StartDate          string            `json:"start_date"`
+	EndDate            string            `json:"end_date"`
+	CalendarDays       int               `json:"calendar_days"`
+	SourceDays         int               `json:"source_days"`
+	Steps              StepStatistics    `json:"steps"`
+	TotalKilocalories  CalorieStatistics `json:"total_kilocalories"`
+	ActiveKilocalories CalorieStatistics `json:"active_kilocalories"`
+	BasalKilocalories  CalorieStatistics `json:"basal_kilocalories"`
+	Days               []DailyActivity   `json:"days"`
+}
+
+// WeekDates returns the Monday-through-Sunday calendar dates containing date.
+// A week crossing beyond four-digit years is rejected rather than truncated.
+func WeekDates(date string) ([7]string, error) {
+	var dates [7]string
+	anchor, err := time.Parse(time.DateOnly, date)
+	if err != nil || anchor.Format(time.DateOnly) != date {
+		return dates, garmin.ErrInvalidDate
+	}
+	offset := (int(anchor.Weekday()) + 6) % 7
+	monday := anchor.AddDate(0, 0, -offset)
+	if monday.Year() < 0 || monday.AddDate(0, 0, 6).Year() > 9999 {
+		return dates, garmin.ErrInvalidRange
+	}
+	for i := range dates {
+		dates[i] = monday.AddDate(0, 0, i).Format(time.DateOnly)
+	}
+	return dates, nil
+}
+
+// AnalyzeWeeklyActivity accepts Monday-ordered daily summaries; nil means absent.
+// It does no I/O, preserves the source, and rejects invalid or overflowing data.
+func AnalyzeWeeklyActivity(date string, summaries [7]*garmin.DailySummary) (WeeklyActivity, error) {
+	dates, err := WeekDates(date)
+	if err != nil {
+		return WeeklyActivity{}, err
+	}
+	out := WeeklyActivity{StartDate: dates[0], EndDate: dates[6], CalendarDays: 7, Days: make([]DailyActivity, 0, 7)}
+	for i, summary := range summaries {
+		day, err := AnalyzeDailyActivity(dates[i], summary)
+		if err != nil {
+			return WeeklyActivity{}, err
+		}
+		out.Days = append(out.Days, day)
+		if day.SourceAvailable {
+			out.SourceDays++
+		}
+		if day.Steps != nil {
+			if out.Steps.Total == nil {
+				out.Steps.Total = new(int64)
+			}
+			if *day.Steps > math.MaxInt64-*out.Steps.Total {
+				return WeeklyActivity{}, garmin.ErrInvalidResponse
+			}
+			*out.Steps.Total += *day.Steps
+			out.Steps.MeasuredDays++
+		}
+		for _, metric := range []struct {
+			stat  *CalorieStatistics
+			value *float64
+		}{
+			{&out.TotalKilocalories, day.TotalKilocalories},
+			{&out.ActiveKilocalories, day.ActiveKilocalories},
+			{&out.BasalKilocalories, day.BasalKilocalories},
+		} {
+			if err := metric.stat.add(metric.value); err != nil {
+				return WeeklyActivity{}, err
+			}
+		}
+	}
+	if out.Steps.MeasuredDays > 0 {
+		average := float64(*out.Steps.Total) / float64(out.Steps.MeasuredDays)
+		out.Steps.DailyAverage = &average
+	}
+	for _, stat := range []*CalorieStatistics{&out.TotalKilocalories, &out.ActiveKilocalories, &out.BasalKilocalories} {
+		if stat.MeasuredDays > 0 {
+			average := *stat.Total / float64(stat.MeasuredDays)
+			stat.DailyAverage = &average
+		}
+	}
+	return out, nil
+}
+
+func (s *CalorieStatistics) add(value *float64) error {
+	if value == nil {
+		return nil
+	}
+	if s.Total == nil {
+		s.Total = new(float64)
+	}
+	total := *s.Total + *value
+	if math.IsInf(total, 0) || math.IsNaN(total) {
+		return garmin.ErrInvalidResponse
+	}
+	*s.Total = total
+	s.MeasuredDays++
+	return nil
+}
