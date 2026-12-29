@@ -18,7 +18,7 @@ import (
 
 func TestPersistentReadsSurviveRestart(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []string{"summary", "sleep", "range", "hrv", "body-battery"} {
+	for _, kind := range []string{"summary", "sleep", "range", "hrv", "body-battery", "weight"} {
 		t.Run(kind, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "cache")
 			var requests atomic.Int32
@@ -27,6 +27,8 @@ func TestPersistentReadsSurviveRestart(t *testing.T) {
 				requests.Add(1)
 				if kind == "range" {
 					fmt.Fprintf(w, "[%s]", fixture)
+				} else if kind == "weight" {
+					fmt.Fprint(w, `[{"calendarDate":"2026-12-01","weight":72.5,"bmi":0,"date":123,"timestampGMT":456,"gps":{"latitude":45},"userProfileId":123,"displayName":"synthetic-private-name"}]`)
 				} else if kind == "body-battery" {
 					fmt.Fprint(w, `[{"date":"2026-12-01","charged":0,"drained":25,"gps":{"latitude":45},"bodyBatteryActivityEvent":[{"shortFeedback":"synthetic-private-name"}]}]`)
 				} else if kind == "hrv" {
@@ -41,6 +43,8 @@ func TestPersistentReadsSurviveRestart(t *testing.T) {
 					return c.DailySummary(context.Background(), "2026-12-01")
 				case "sleep":
 					return c.DailySleep(context.Background(), "2026-12-01")
+				case "weight":
+					return c.WeightEntries(context.Background(), "2026-12-01", "2026-12-02")
 				case "body-battery":
 					return c.BodyBatteryReports(context.Background(), "2026-12-01", "2026-12-02")
 				case "hrv":
@@ -63,6 +67,9 @@ func TestPersistentReadsSurviveRestart(t *testing.T) {
 				value.SleepTimeSeconds = &mutated
 			case *HRV:
 				value.Summary.LastNightAverage = &mutated
+			case []WeightEntry:
+				changedWeight := 999.0
+				value[0].Weight = &changedWeight
 			case []BodyBatteryReport:
 				value[0].Charged = &mutated
 			case []Sleep:
@@ -101,7 +108,10 @@ func TestPersistentReadsSurviveRestart(t *testing.T) {
 			if err != nil || !json.Valid(body) {
 				t.Fatal("committed record is not valid JSON")
 			}
-			for _, excluded := range []string{testAPIKey, "synthetic-signature", "latitude", "longitude", "coordinates", "userProfile", "synthetic-private-name", "unknown", "hrvReadings", "feedbackPhrase", "bodyBatteryActivityEvent"} {
+			if kind == "weight" && bytes.Contains(body, []byte(`"date"`)) {
+				t.Fatal("weight epoch date was persisted")
+			}
+			for _, excluded := range []string{testAPIKey, "synthetic-signature", "latitude", "longitude", "coordinates", "userProfile", "synthetic-private-name", "unknown", "hrvReadings", "feedbackPhrase", "bodyBatteryActivityEvent", "timestampGMT"} {
 				if bytes.Contains(body, []byte(excluded)) || strings.Contains(files[0].Name(), excluded) {
 					t.Fatalf("forbidden field or credential %q was persisted", excluded)
 				}

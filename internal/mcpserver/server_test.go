@@ -62,6 +62,30 @@ func fixtureClient(t *testing.T) (*garmin.Client, *atomic.Int64) {
 				t.Error("unexpected HRV query")
 			}
 		}
+		if strings.HasPrefix(r.URL.Path, "/weight-service/weight/all/") {
+			parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/weight-service/weight/all/"), "/")
+			if len(parts) != 2 || r.URL.RawQuery != "" {
+				t.Error("incorrect weight request")
+				w.WriteHeader(400)
+				return
+			}
+			date = parts[0]
+			if date == "2026-12-28" {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			if date == "2026-11-01" {
+				fmt.Fprint(w, "[]")
+				return
+			}
+			fmt.Fprintf(w, `[{"calendarDate":%q,"weight":0,"timestampGMT":123,"date":123,"gps":{"latitude":45},"userProfileId":123,"displayName":"private"}`, date)
+			if date != parts[1] {
+				fmt.Fprintf(w, `,{"calendarDate":%q}]`, parts[1])
+			} else {
+				fmt.Fprint(w, "]")
+			}
+			return
+		}
 		switch date {
 		case "2026-12-28":
 			w.WriteHeader(http.StatusNoContent)
@@ -146,7 +170,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Tools) != 5 {
+	if len(list.Tools) != 6 {
 		t.Fatalf("got %d tools", len(list.Tools))
 	}
 	found := map[string]bool{}
@@ -156,7 +180,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 			t.Fatalf("missing schemas/annotations for %s", tool.Name)
 		}
 	}
-	if !found["get_daily_summary"] || !found["get_daily_sleep"] || !found["get_sleep_summaries"] || !found["get_daily_hrv"] || !found["get_body_battery_reports"] {
+	if !found["get_daily_summary"] || !found["get_daily_sleep"] || !found["get_sleep_summaries"] || !found["get_daily_hrv"] || !found["get_body_battery_reports"] || !found["get_weight_entries"] {
 		t.Fatalf("unexpected tools: %v", found)
 	}
 	for _, tc := range []struct {
@@ -192,6 +216,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	exerciseDailyHRV(t, ctx, session)
 	exerciseSleepSummaries(t, ctx, session)
 	exerciseBodyBatteryReports(t, ctx, session)
+	exerciseWeightEntries(t, ctx, session)
 	for _, args := range []map[string]any{
 		{}, {"date": "2026-02-30"}, {"date": "2026-12-29T00:00:00Z"}, {"date": 42},
 	} {
@@ -237,7 +262,7 @@ func TestHTTPIntegration(t *testing.T) {
 	}
 	defer session.Close()
 	exerciseSession(t, ctx, session)
-	if reads.Load() != 18 { // Twelve ranges, three daily successes, two daily absences, one shared 429 cooldown.
+	if reads.Load() != 24 { // Eighteen ranges, three daily successes, two daily absences, one shared 429 cooldown.
 		t.Fatalf("upstream reads=%d; cache or validation failed", reads.Load())
 	}
 }
@@ -399,6 +424,71 @@ func exerciseBodyBatteryReports(t *testing.T, ctx context.Context, session *mcp.
 	}
 	result, err := session.CallTool(ctx, &mcp.CallToolParams{
 		Name: "get_body_battery_reports", Arguments: map[string]any{"start_date": "2026-12-28", "end_date": "2026-12-28"},
+	})
+	if err != nil || !result.IsError {
+		t.Fatalf("missing range data should be a tool error: %+v %v", result, err)
+	}
+}
+
+func exerciseWeightEntries(t *testing.T, ctx context.Context, session *mcp.ClientSession) {
+	t.Helper()
+	for _, dates := range [][2]string{
+		{"2026-12-29", "2026-12-29"},
+		{"2026-01-01", "2026-12-30"},
+		{"2024-01-01", "2024-12-29"},
+		{"2026-12-15", "2027-12-13"},
+		{"2026-11-01", "2026-11-01"},
+	} {
+		for range 2 { // Verify exact-range caching, including empty datasets.
+			result, err := session.CallTool(ctx, &mcp.CallToolParams{
+				Name: "get_weight_entries", Arguments: map[string]any{"start_date": dates[0], "end_date": dates[1]},
+			})
+			if err != nil || result.IsError {
+				t.Fatalf("range %v: result=%+v err=%v", dates, result, err)
+			}
+			body, err := json.Marshal(result.StructuredContent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var output WeightEntriesOutput
+			if json.Unmarshal(body, &output) != nil || output.StartDate != dates[0] || output.EndDate != dates[1] || output.Data == nil {
+				t.Fatalf("unexpected range output: %s", body)
+			}
+			if dates[0] == "2026-11-01" {
+				if len(output.Data) != 0 {
+					t.Fatal("empty range fabricated measurements")
+				}
+			} else {
+				if len(output.Data) == 0 || output.Data[0].CalendarDate != dates[0] || output.Data[0].Weight == nil || *output.Data[0].Weight != 0 {
+					t.Fatalf("missing first date or measured zero: %s", body)
+				}
+				if dates[0] != dates[1] && (len(output.Data) != 2 || output.Data[1].CalendarDate != dates[1] || output.Data[1].Weight != nil) {
+					t.Fatalf("sparse range or absent measurement changed: %s", body)
+				}
+			}
+			if strings.Contains(string(body), "gps") || strings.Contains(string(body), "latitude") || strings.Contains(string(body), "private") || strings.Contains(string(body), "displayName") || strings.Contains(string(body), "timestampGMT") || strings.Contains(string(body), `"date"`) {
+				t.Fatalf("unfiltered range output: %s", body)
+			}
+		}
+	}
+	for _, args := range []map[string]any{
+		{}, {"start_date": "2026-12-01"}, {"end_date": "2026-12-01"},
+		{"start_date": 42, "end_date": "2026-12-01"},
+		{"start_date": "2026-12-01", "end_date": nil},
+		{"start_date": "2026-02-29", "end_date": "2026-03-01"},
+		{"start_date": "2026-12-01T00:00:00Z", "end_date": "2026-12-02"},
+		{"start_date": "2026-12-02", "end_date": "2026-12-01"},
+		{"start_date": "2026-01-01", "end_date": "2026-12-31"},
+		{"start_date": "2024-01-01", "end_date": "2024-12-30"},
+		{"start_date": "0001-01-01", "end_date": "9999-12-31"},
+	} {
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_weight_entries", Arguments: args})
+		if err == nil && !result.IsError {
+			t.Fatalf("invalid range accepted: %v", args)
+		}
+	}
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "get_weight_entries", Arguments: map[string]any{"start_date": "2026-12-28", "end_date": "2026-12-28"},
 	})
 	if err != nil || !result.IsError {
 		t.Fatalf("missing range data should be a tool error: %+v %v", result, err)

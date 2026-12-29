@@ -314,6 +314,11 @@ func (r *syntheticReader) BodyBatteryReports(context.Context, string, string) ([
 	return []garmin.BodyBatteryReport{{Date: "2026-12-29"}}, nil
 }
 
+func (r *syntheticReader) WeightEntries(context.Context, string, string) ([]garmin.WeightEntry, error) {
+	r.calls.Add(1)
+	return []garmin.WeightEntry{{CalendarDate: "2026-12-29"}}, nil
+}
+
 type bearerTransport struct{ base http.RoundTripper }
 
 func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -352,7 +357,7 @@ func TestAuthenticatedMCPIntegration(t *testing.T) {
 		t.Fatal("unexpected identity")
 	}
 	tools, err := session.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 5 {
+	if err != nil || len(tools.Tools) != 6 {
 		t.Fatal("tool discovery failed")
 	}
 	for _, name := range []string{"get_daily_summary", "get_daily_sleep", "get_daily_hrv"} {
@@ -373,7 +378,13 @@ func TestAuthenticatedMCPIntegration(t *testing.T) {
 	if err != nil || result.IsError {
 		t.Fatalf("authenticated Body Battery invocation failed: %v", err)
 	}
-	if reader.calls.Load() != 5 || issuer.calls.Load() < 7 {
+	weightResult, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "get_weight_entries", Arguments: map[string]any{"start_date": "2026-01-01", "end_date": "2026-12-30"},
+	})
+	if err != nil || weightResult.IsError {
+		t.Fatalf("authenticated weight invocation failed: %v", err)
+	}
+	if reader.calls.Load() != 6 || issuer.calls.Load() < 8 {
 		t.Fatal("missing per-request authorization or invocations")
 	}
 	body := `{"jsonrpc":"2.0","id":99,"method":"initialize","params":{"padding":"` + strings.Repeat("x", 65<<10) + `"}}`
@@ -388,7 +399,7 @@ func TestAuthenticatedMCPIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	oversizedResponse.Body.Close()
-	if oversizedResponse.StatusCode != http.StatusRequestEntityTooLarge || reader.calls.Load() != 5 {
+	if oversizedResponse.StatusCode != http.StatusRequestEntityTooLarge || reader.calls.Load() != 6 {
 		t.Fatal("oversized MCP request was not rejected before tool invocation")
 	}
 	response, err := httpServer.Client().Get(httpServer.URL + "/mcp")

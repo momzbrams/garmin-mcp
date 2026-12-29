@@ -243,7 +243,7 @@ func (s *jsonCache) save(ctx context.Context, entry cacheEntry) error {
 
 // healthData constrains persistence to the explicitly allowlisted models.
 type healthData interface {
-	DailySummary | Sleep | []Sleep | HRV | []BodyBatteryReport
+	DailySummary | Sleep | []Sleep | HRV | []BodyBatteryReport | []WeightEntry
 }
 
 func readHealth[T healthData](ctx context.Context, c *Client, req cacheRequest, path string, query url.Values) (T, error) {
@@ -334,6 +334,12 @@ func validHealthDates[T healthData](data T, req cacheRequest) bool {
 	case []BodyBatteryReport:
 		for _, item := range value {
 			if !valid(item.Date) {
+				return false
+			}
+		}
+	case []WeightEntry:
+		for _, item := range value {
+			if !valid(item.CalendarDate) {
 				return false
 			}
 		}

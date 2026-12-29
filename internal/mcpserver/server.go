@@ -20,6 +20,7 @@ type HealthReader interface {
 	DailyHRV(context.Context, string) (*garmin.HRV, error)
 	SleepSummaries(context.Context, string, string) ([]garmin.Sleep, error)
 	BodyBatteryReports(context.Context, string, string) ([]garmin.BodyBatteryReport, error)
+	WeightEntries(context.Context, string, string) ([]garmin.WeightEntry, error)
 }
 
 type DateInput struct {
@@ -56,6 +57,17 @@ type BodyBatteryReportsOutput struct {
 	StartDate string                     `json:"start_date"`
 	EndDate   string                     `json:"end_date"`
 	Data      []garmin.BodyBatteryReport `json:"data"`
+}
+
+type WeightRangeInput struct {
+	StartDate string `json:"start_date" jsonschema:"First Garmin local calendar date in YYYY-MM-DD format (inclusive); maximum 364 dates per request"`
+	EndDate   string `json:"end_date" jsonschema:"Last Garmin local calendar date in YYYY-MM-DD format (inclusive); must not precede start_date"`
+}
+
+type WeightEntriesOutput struct {
+	StartDate string               `json:"start_date"`
+	EndDate   string               `json:"end_date"`
+	Data      []garmin.WeightEntry `json:"data"`
 }
 
 func New(reader HealthReader) *mcp.Server {
@@ -130,6 +142,25 @@ func New(reader HealthReader) *mcp.Server {
 			data = []garmin.BodyBatteryReport{}
 		}
 		return nil, BodyBatteryReportsOutput{StartDate: input.StartDate, EndDate: input.EndDate, Data: data}, publicError(err)
+	})
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "get_weight_entries",
+		Description: "Read all Garmin weight and selected body composition measurements for 1 to 364 inclusive local calendar dates. Weight is kilograms; other values are passed through without conversion or medical interpretation. Multiple entries per date are preserved. Missing measurements and absent days are unavailable, not zero. Reuses the exact-range cache; excludes epoch dates, timestamps, identifiers and GPS.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input WeightRangeInput) (*mcp.CallToolResult, WeightEntriesOutput, error) {
+		if !validDate(input.StartDate) || !validDate(input.EndDate) {
+			return nil, WeightEntriesOutput{}, garmin.ErrInvalidDate
+		}
+		start, _ := time.Parse(time.DateOnly, input.StartDate)
+		end, _ := time.Parse(time.DateOnly, input.EndDate)
+		if end.Before(start) || end.After(start.AddDate(0, 0, 363)) {
+			return nil, WeightEntriesOutput{}, errors.New("weight range must contain 1 to 364 inclusive calendar dates")
+		}
+		data, err := reader.WeightEntries(ctx, input.StartDate, input.EndDate)
+		if data == nil && err == nil {
+			data = []garmin.WeightEntry{}
+		}
+		return nil, WeightEntriesOutput{StartDate: input.StartDate, EndDate: input.EndDate, Data: data}, publicError(err)
 	})
 	return server
 }
