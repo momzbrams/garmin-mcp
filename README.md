@@ -390,6 +390,19 @@ Only `calendarDate` and the five documented numerical stress metrics are retaine
 
 The same private permissions, owner/region/range isolation, single-process rule, plaintext retention requirements and no-TTL checkpoints apply. Corrupt checkpoints fail explicitly; completed runs need no network. Use the incremental stress refresh above to update selected dates in a separate catalog; the original import remains a historical snapshot. GPS, profiles, interval readings, timestamps, text and unknown metric keys are excluded. No interpretation is added; Garmin's actual historical availability is unknown.
 
+## Incremental heart rate refresh
+
+```sh
+# Finish a matching -import-heart-rate archive first.
+./garmin-mcp -refresh-heart-rate -start-date=2024-01-01 -end-date=2024-12-31 -refresh-start-date=2024-12-25 -refresh-end-date=2025-01-07 -refresh-revision=1 -max-batches=5
+```
+
+This mode seeds a separate rolling catalog from a completed matching heart rate archive in the same private cache. It rechecks selected dates through the existing daily endpoint, retaining the six numerical fields in bpm. Each run processes 1–20 dates (default 5), within total coverage of 3,660 inclusive dates from the source start and 4 MiB per checkpoint. Refresh dates may revisit history or extend beyond the source end, but cannot precede the source start. The source is unnecessary after catalog creation. Other import/refresh modes, HTTP transport and activity pagination/item flags are rejected; no MCP server starts.
+
+Start at revision 1, resume with identical revision and refresh bounds, and increment by exactly one after completion. Each revision uses a separate daily cache namespace, so fresh historical caches cannot hide corrections; same-revision reads can be replayed after a failed checkpoint write. Completed current revisions return without network. New dates are added, corrections replace the entire filtered record, and identical records count as unchanged. `calendarDate.localDate` must match the requested date; flat, absent or invalid dates are rejected. HTTP 204/null retains existing records and advances without invented measurements. Missing/null measurements remain distinct from zero; deletions and changes outside the selected dates are not inferred.
+
+Catalog, cursor and counters commit atomically after each date. Errors, cancellation and failed writes preserve committed progress; restart resumes without duplicate dates. Output contains only `revision`, `heart_rate_count`, `added`, `updated`, `unchanged`, `processed_days` and `complete`. `Client.RefreshHeartRateHistory` returns the chronological catalog to Go callers. Existing private permissions, owner/region/source-range isolation, corruption checks, single-process rule, plaintext retention requirements and no-TTL checkpoints apply. Original imports and MCP reads remain unchanged. GPS, profiles, raw/flagged readings, descriptors, UTC timestamps and unknown fields remain excluded.
+
 ## Resumable heart rate history import
 
 ```sh
@@ -400,7 +413,7 @@ With the same private Garmin environment and persistent cache, this mode imports
 
 Each record must contain `calendarDate.localDate` matching the requested date; missing dates and flat date strings are rejected. HTTP 204/null advances without a fabricated record, and missing/null measurements differ from zero. Records are unique and chronological. Archive and cursor commit atomically after every successful date, allowing restart after errors or cancellation and replay of an uncommitted cached date after storage failure without duplicates. `Client.ImportHeartRateHistory` returns the filtered archive to Go callers; existing MCP reads are unchanged.
 
-The same private permissions, owner/region/range isolation, single-process rule, plaintext retention requirements and no-TTL checkpoints apply. Corrupt checkpoints fail explicitly; completed imports need no network. Use a new private cache directory to refresh completed history. GPS, profiles, raw/flagged readings, descriptors, timestamps, UTC date representations and unknown fields remain excluded. Thresholds are passed through without diagnostic interpretation. Garmin's actual historical availability is unknown. Activity-summary refresh is available below; this archive remains a historical snapshot.
+The same private permissions, owner/region/range isolation, single-process rule, plaintext retention requirements and no-TTL checkpoints apply. Corrupt checkpoints fail explicitly; completed imports need no network. Use the incremental heart rate refresh above to update selected dates in a separate catalog; the original import remains a historical snapshot. GPS, profiles, raw/flagged readings, descriptors, timestamps, UTC date representations and unknown fields remain excluded. Thresholds are passed through without diagnostic interpretation. Garmin's actual historical availability is unknown. Activity-summary refresh is available below; this archive remains a historical snapshot.
 
 ## Resumable SpO2 history import
 
