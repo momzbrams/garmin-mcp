@@ -1,5 +1,16 @@
+# Local configuration, credentials and health data must stay private.
 .env
 .env.*
 !.env.example
 cache/
 data/
+/secrets/
+*.key
+*.pem
+*.log
+
+# Local build and test artifacts.
+/bin/
+/tmp/
+/garmin-mcp
+coverage.out

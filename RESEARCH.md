@@ -130,3 +130,14 @@ La phase documentaire est terminée. Les vérifications suivantes appartiennent 
 | Parcours ChatGPT | Conversation réelle : sélection du bon outil et réponse appuyée sur les données récupérées |
 
 Ces inconnues ne bloquent pas la conception d'un prototype personnel ; elles empêchent de garantir dès maintenant le fonctionnement opérationnel, un quota précis ou un historique complet. La FAQ rappelle également la responsabilité du propriétaire quant au stockage et au traitement de ses données par des tiers : ne transmettre que les informations nécessaires à la demande. [FAQ Garmin](https://developer.garmin.com/gc-developer-program/personal/personal-faq/).
+
+## Précisions pour le premier jalon Go
+
+La recherche ci-dessus reste acquise ; seuls les contrats utilisés par le premier client ont été recoupés pendant l'implémentation avec le Swagger et le client Python officiels déjà cités.
+
+- `/usersummary-service/usersummary/daily?calendarDate=YYYY-MM-DD` renvoie directement `UserDailySummaryDto`, avec notamment `totalSteps`, `totalKilocalories`, `restingHeartRate`, `averageStressLevel`, `bodyBatteryAtWakeTime` et `averageSpo2`.
+- La route groupée `/usersummary-service/v2/dailysummaries` utilise un **autre modèle** : `ApiDocumentListUserDailySummaryV2DTO`, enveloppe `data` de `UserDailySummaryV2DTO`. Les métriques y sont regroupées sous `movement`, `calories`, `heartRate`, `stress`, `bodyBattery` et `pulseOx`. Ne pas réutiliser le modèle plat pour l'import groupé à venir.
+- `/sleep-service/sleep/dailySleep?date=YYYY-MM-DD` renvoie directement `DailySleepDTO`, et la route `dailySleepSummariesByDate` un tableau de ce modèle. Le client Go initial conserve des mesures scalaires explicites, sans identifiants de profil ni champs inconnus. Les valeurs absentes/nulles restent distinctes de zéro.
+- Les jetons sont conservés uniquement en mémoire dans ce jalon. Leur `exp` sert au renouvellement anticipé avec une durée locale plafonnée à 24 heures ; cette lecture ne constitue jamais une vérification d'identité pour un appel entrant MCP.
+
+Les essais de ce jalon utilisent des serveurs HTTP locaux et des données synthétiques. Les schémas et disponibilités réels restent à vérifier lors de la recette Garmin authentifiée.
