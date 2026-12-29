@@ -415,6 +415,19 @@ Each record must contain `calendarDate.localDate` matching the requested date; m
 
 The same private permissions, owner/region/range isolation, single-process rule, plaintext retention requirements and no-TTL checkpoints apply. Corrupt checkpoints fail explicitly; completed imports need no network. Use the incremental heart rate refresh above to update selected dates in a separate catalog; the original import remains a historical snapshot. GPS, profiles, raw/flagged readings, descriptors, timestamps, UTC date representations and unknown fields remain excluded. Thresholds are passed through without diagnostic interpretation. Garmin's actual historical availability is unknown. Activity-summary refresh is available below; this archive remains a historical snapshot.
 
+## Incremental SpO2 refresh
+
+```sh
+# Finish a matching -import-spo2 archive first.
+./garmin-mcp -refresh-spo2 -start-date=2024-01-01 -end-date=2024-12-31 -refresh-start-date=2024-12-25 -refresh-end-date=2025-01-07 -refresh-revision=1 -max-batches=5
+```
+
+This mode seeds a separate rolling catalog from a completed matching SpO2 archive in the same private cache. It rechecks selected dates through the existing daily endpoint, preserving the six saturation measurements in percent, including fractional averages and missing/null values separately from zero. Each run processes 1–20 dates (default 5), within total coverage of 3,660 inclusive dates from the source start and 4 MiB per checkpoint. Dates may revisit history or extend beyond the source end, but cannot precede the source start. The source is unnecessary after catalog creation. Other import/refresh modes, HTTP transport and activity pagination/item flags are rejected; no MCP server starts.
+
+Start at revision 1, resume with identical revision and refresh bounds, then increment by exactly one after completion. Each revision has its own daily cache namespace so historical caches cannot hide corrections; same-revision reads can be replayed after a failed checkpoint write. Completed current revisions need no network. New dates are added, corrections replace the entire filtered record, and identical records count as unchanged. A flat `calendarDate` must match the requested date; absent, nested or invalid dates are rejected. HTTP 204/null retains existing records and advances without invented measurements. Deletions and changes outside the selected dates are not inferred.
+
+Catalog, cursor and counters commit atomically after every date. Errors, cancellation and failed writes preserve committed progress; restart resumes without duplicate dates. Output contains only `revision`, `spo2_count`, `added`, `updated`, `unchanged`, `processed_days` and `complete`. `Client.RefreshSpO2History` returns the chronological catalog to Go callers. Existing private permissions, owner/region/source-range isolation, corruption checks, single-process rule, plaintext retention requirements and no-TTL checkpoints apply. Original imports and MCP reads remain unchanged. GPS, profiles, individual/hourly readings, environment data, descriptors, timestamps and unknown fields remain excluded. No conversion or medical interpretation is added.
+
 ## Resumable SpO2 history import
 
 ```sh
@@ -425,7 +438,7 @@ With the same private Garmin environment and persistent cache, this mode imports
 
 Each record requires a flat `calendarDate` matching the requested date. HTTP 204/null advances without a fabricated record. Dates remain unique and chronological. Archive and cursor commit atomically after each successful date; errors or cancellation preserve committed progress, and an uncommitted cached date can be replayed after storage failure without duplicates. `Client.ImportSpO2History` returns the filtered archive to Go callers; existing MCP reads are unchanged.
 
-The same private permissions, owner/region/range isolation, single-process rule, plaintext retention requirements and no-TTL checkpoints apply. Corrupt checkpoints fail explicitly; completed imports need no network. Use a new private cache directory to refresh completed history. GPS, profiles, individual/hourly readings, descriptors, timestamps and unknown fields remain excluded. No conversion or medical interpretation is added; Garmin's actual historical availability is unknown. Activity-summary refresh is available below; this archive remains a historical snapshot.
+The same private permissions, owner/region/range isolation, single-process rule, plaintext retention requirements and no-TTL checkpoints apply. Corrupt checkpoints fail explicitly; completed imports need no network. Use the incremental SpO2 refresh above to update selected dates in a separate catalog; the original import remains a historical snapshot. GPS, profiles, individual/hourly readings, descriptors, timestamps and unknown fields remain excluded. No conversion or medical interpretation is added; Garmin's actual historical availability is unknown. Activity-summary refresh is available below; this archive remains a historical snapshot.
 
 ## Resumable weight history import
 
