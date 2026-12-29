@@ -14,7 +14,13 @@
 
 ## Prochaine reprise
 
-Attendre la validation et le commit/push de l'orchestrateur. Prochain jalon : cache JSON persistant sécurisé et atomique, intégré aux lectures existantes avec fraîcheur par période et tests de reprise après redémarrage. Aucun secret Garmin nécessaire pour ce prochain jalon.
+Mandat de présentation publique en cours. Jalon README anglais terminé : description, fonctionnalités disponibles/prévues, architecture, configuration réelle du client Garmin, développement local, sections Docker/ChatGPT explicitement indisponibles, limites, sécurité, confidentialité et MIT. FAQ Garmin et guide de connexion OpenAI revérifiés. Aucun domaine privé, identifiant de compte ou donnée de santé ajouté au README.
+
+Validation du jalon documentaire : 13 liens contrôlés (cibles locales et ancres résolues), rubriques et avertissement de non-affiliation présents, `go test ./...`, `go vet ./...` et `git diff --check` réussis. Aucun code applicatif ni fichier LICENSE modifié.
+
+Attendre la validation et le commit/push de l'orchestrateur. Prochain jalon de ce mandat : mini-site GitHub Pages responsive en HTML/CSS natif dans `docs/`, sans dépendances externes, puis description et topics GitHub pertinents. Ne pas recommencer le README ; conserver ses distinctions entre fonctions implémentées et prévues. Aucun commit, push, déploiement ou changement des métadonnées distantes effectué à ce stade.
+
+Après la présentation publique, reprendre le développement : cache JSON persistant sécurisé et atomique, intégré aux lectures existantes avec fraîcheur par période et tests de reprise après redémarrage. Aucun secret Garmin nécessaire pour ce jalon technique.
 
 Restent ensuite : autres métriques et modèles groupés V2 (différents du résumé plat, voir `RESEARCH.md`), pagination des activités sans GPS, import historique reprenable, outils MCP/analyses, SDK officiel Go, STDIO/Streamable HTTP, authentification distante, Docker distroless/Coolify et guides d'installation/connexion.
 
