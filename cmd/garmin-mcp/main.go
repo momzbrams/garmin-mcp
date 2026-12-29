@@ -40,7 +40,8 @@ func run(ctx context.Context, args []string) error {
 	importSleep := flags.Bool("import-sleep", false, "import bounded 31-date sleep history windows, then exit")
 	importSummary := flags.Bool("import-daily-summary", false, "import bounded daily summaries including steps and calories, then exit")
 	importHRV := flags.Bool("import-hrv", false, "import bounded daily HRV summaries and baselines, then exit")
-	maxBatches := flags.Int("max-batches", 5, "maximum health import batches this run (1-20); sleep: 31-date windows, daily summary/HRV: dates")
+	importBodyBattery := flags.Bool("import-body-battery", false, "import bounded 31-date Body Battery report windows, then exit")
+	maxBatches := flags.Int("max-batches", 5, "maximum health import batches this run (1-20); sleep/Body Battery: 31-date windows, daily summary/HRV: dates")
 	startDate := flags.String("start-date", "", "inclusive import start date (YYYY-MM-DD)")
 	endDate := flags.String("end-date", "", "inclusive import end date (YYYY-MM-DD)")
 	pageSize := flags.Int("page-size", 99, "import page size (1-99); keep unchanged when resuming")
@@ -59,7 +60,12 @@ func run(ctx context.Context, args []string) error {
 	}
 	setFlags := make(map[string]bool)
 	flags.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
-	if *importHRV {
+	if *importBodyBattery {
+		if *importActivities || *importSleep || *importSummary || *importHRV || *transport != "stdio" || setFlags["page-size"] || setFlags["max-pages"] ||
+			(garmin.BodyBatteryImportQuery{StartDate: *startDate, EndDate: *endDate, MaxBatches: *maxBatches}).Validate() != nil {
+			return errors.New("invalid Body Battery import arguments")
+		}
+	} else if *importHRV {
 		if *importActivities || *importSleep || *importSummary || *transport != "stdio" || setFlags["page-size"] || setFlags["max-pages"] ||
 			(garmin.HRVImportQuery{StartDate: *startDate, EndDate: *endDate, MaxBatches: *maxBatches}).Validate() != nil {
 			return errors.New("invalid HRV import arguments")
@@ -75,14 +81,14 @@ func run(ctx context.Context, args []string) error {
 			return errors.New("invalid sleep import arguments")
 		}
 	} else if setFlags["max-batches"] {
-		return errors.New("max-batches requires -import-sleep, -import-daily-summary or -import-hrv")
+		return errors.New("max-batches requires a health import mode")
 	}
 	if *importActivities {
 		if *transport != "stdio" || *maxPages < 1 || *maxPages > 20 ||
 			(garmin.ActivitySearch{StartDate: *startDate, EndDate: *endDate, Limit: *pageSize}).Validate() != nil {
 			return errors.New("invalid activity import arguments")
 		}
-	} else if !*importSleep && !*importSummary && !*importHRV {
+	} else if !*importSleep && !*importSummary && !*importHRV && !*importBodyBattery {
 		invalidImportFlag := false
 		flags.Visit(func(f *flag.Flag) {
 			switch f.Name {
@@ -126,6 +132,11 @@ func run(ctx context.Context, args []string) error {
 		return errors.New("invalid private Garmin configuration or unavailable cache")
 	}
 	defer client.Close()
+	if *importBodyBattery {
+		return runBodyBatteryImport(ctx, client, garmin.BodyBatteryImportQuery{
+			StartDate: *startDate, EndDate: *endDate, MaxBatches: *maxBatches,
+		}, os.Stdout)
+	}
 	if *importHRV {
 		return runHRVImport(ctx, client, garmin.HRVImportQuery{
 			StartDate: *startDate, EndDate: *endDate, MaxBatches: *maxBatches,
