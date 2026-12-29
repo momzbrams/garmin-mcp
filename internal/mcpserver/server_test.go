@@ -53,6 +53,9 @@ func fixtureClient(t *testing.T) (*garmin.Client, *atomic.Int64) {
 		if date == "" {
 			date = r.URL.Query().Get("date")
 		}
+		if date == "" {
+			date = r.URL.Query().Get("startDate")
+		}
 		switch date {
 		case "2026-12-28":
 			w.WriteHeader(http.StatusNoContent)
@@ -69,6 +72,21 @@ func fixtureClient(t *testing.T) (*garmin.Client, *atomic.Int64) {
 			fmt.Fprintf(w, `{"calendarDate":%q,"totalSteps":4321,"latitude":45,"displayName":"private fixture"}`, date)
 		case "/sleep-service/sleep/dailySleep":
 			fmt.Fprintf(w, `{"calendarDate":%q,"sleepTimeSeconds":28800,"gps":{"longitude":-73}}`, date)
+		case "/sleep-service/sleep/dailySleepSummariesByDate":
+			end := r.URL.Query().Get("endDate")
+			if end == "" || r.URL.Query().Get("startDate") == "" {
+				t.Error("missing inclusive range query parameters")
+			}
+			if date == "2026-11-01" {
+				fmt.Fprint(w, "[]")
+				return
+			}
+			fmt.Fprintf(w, `[{"calendarDate":%q,"sleepTimeSeconds":0,"gps":{"latitude":45},"displayName":"private fixture"}`, date)
+			if date != end {
+				fmt.Fprintf(w, `,{"calendarDate":%q,"deepSleepSeconds":3600}]`, end)
+			} else {
+				fmt.Fprint(w, "]")
+			}
 		default:
 			t.Errorf("unexpected path %s", r.URL.Path)
 			w.WriteHeader(404)
@@ -103,7 +121,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Tools) != 2 {
+	if len(list.Tools) != 3 {
 		t.Fatalf("got %d tools", len(list.Tools))
 	}
 	found := map[string]bool{}
@@ -113,7 +131,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 			t.Fatalf("missing schemas/annotations for %s", tool.Name)
 		}
 	}
-	if !found["get_daily_summary"] || !found["get_daily_sleep"] {
+	if !found["get_daily_summary"] || !found["get_daily_sleep"] || !found["get_sleep_summaries"] {
 		t.Fatalf("unexpected tools: %v", found)
 	}
 	for _, tc := range []struct {
@@ -146,6 +164,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 			}
 		}
 	}
+	exerciseSleepSummaries(t, ctx, session)
 	for _, args := range []map[string]any{
 		{}, {"date": "2026-02-30"}, {"date": "2026-12-29T00:00:00Z"}, {"date": 42},
 	} {
@@ -189,8 +208,73 @@ func TestHTTPIntegration(t *testing.T) {
 	}
 	defer session.Close()
 	exerciseSession(t, ctx, session)
-	if reads.Load() != 4 { // Two successful reads, missing data, one bounded 429.
+	if reads.Load() != 10 { // Six range reads + two daily reads, missing data and bounded 429.
 		t.Fatalf("upstream reads=%d; cache or validation failed", reads.Load())
+	}
+}
+
+func exerciseSleepSummaries(t *testing.T, ctx context.Context, session *mcp.ClientSession) {
+	t.Helper()
+	for _, dates := range [][2]string{
+		{"2026-12-29", "2026-12-29"},
+		{"2026-12-01", "2026-12-31"},
+		{"2024-02-01", "2024-03-02"},
+		{"2026-12-15", "2027-01-14"},
+		{"2026-11-01", "2026-11-01"},
+	} {
+		for range 2 { // Verify exact-range caching, including empty datasets.
+			result, err := session.CallTool(ctx, &mcp.CallToolParams{
+				Name: "get_sleep_summaries", Arguments: map[string]any{"start_date": dates[0], "end_date": dates[1]},
+			})
+			if err != nil || result.IsError {
+				t.Fatalf("range %v: result=%+v err=%v", dates, result, err)
+			}
+			body, err := json.Marshal(result.StructuredContent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var output SleepSummariesOutput
+			if json.Unmarshal(body, &output) != nil || output.StartDate != dates[0] || output.EndDate != dates[1] || output.Data == nil {
+				t.Fatalf("unexpected range output: %s", body)
+			}
+			if dates[0] == "2026-11-01" {
+				if len(output.Data) != 0 {
+					t.Fatal("empty range fabricated measurements")
+				}
+			} else {
+				if len(output.Data) == 0 || output.Data[0].CalendarDate != dates[0] || output.Data[0].SleepTimeSeconds == nil || *output.Data[0].SleepTimeSeconds != 0 {
+					t.Fatalf("missing first date or measured zero: %s", body)
+				}
+				if dates[0] != dates[1] && (len(output.Data) != 2 || output.Data[1].CalendarDate != dates[1] || output.Data[1].SleepTimeSeconds != nil) {
+					t.Fatalf("sparse range or absent measurement changed: %s", body)
+				}
+			}
+			if strings.Contains(string(body), "gps") || strings.Contains(string(body), "latitude") || strings.Contains(string(body), "private") || strings.Contains(string(body), "displayName") {
+				t.Fatalf("unfiltered range output: %s", body)
+			}
+		}
+	}
+	for _, args := range []map[string]any{
+		{}, {"start_date": "2026-12-01"}, {"end_date": "2026-12-01"},
+		{"start_date": 42, "end_date": "2026-12-01"},
+		{"start_date": "2026-12-01", "end_date": nil},
+		{"start_date": "2026-02-29", "end_date": "2026-03-01"},
+		{"start_date": "2026-12-01T00:00:00Z", "end_date": "2026-12-02"},
+		{"start_date": "2026-12-02", "end_date": "2026-12-01"},
+		{"start_date": "2026-12-01", "end_date": "2027-01-01"},
+		{"start_date": "2024-02-01", "end_date": "2024-03-03"},
+		{"start_date": "0001-01-01", "end_date": "9999-12-31"},
+	} {
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_sleep_summaries", Arguments: args})
+		if err == nil && !result.IsError {
+			t.Fatalf("invalid range accepted: %v", args)
+		}
+	}
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "get_sleep_summaries", Arguments: map[string]any{"start_date": "2026-12-28", "end_date": "2026-12-28"},
+	})
+	if err != nil || !result.IsError {
+		t.Fatalf("missing range data should be a tool error: %+v %v", result, err)
 	}
 }
 

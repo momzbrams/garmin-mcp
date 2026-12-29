@@ -300,6 +300,10 @@ func (r *syntheticReader) DailySleep(context.Context, string) (*garmin.Sleep, er
 	r.calls.Add(1)
 	return &garmin.Sleep{CalendarDate: "2026-12-29"}, nil
 }
+func (r *syntheticReader) SleepSummaries(context.Context, string, string) ([]garmin.Sleep, error) {
+	r.calls.Add(1)
+	return []garmin.Sleep{{CalendarDate: "2026-12-29"}}, nil
+}
 
 type bearerTransport struct{ base http.RoundTripper }
 
@@ -339,7 +343,7 @@ func TestAuthenticatedMCPIntegration(t *testing.T) {
 		t.Fatal("unexpected identity")
 	}
 	tools, err := session.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 2 {
+	if err != nil || len(tools.Tools) != 3 {
 		t.Fatal("tool discovery failed")
 	}
 	for _, name := range []string{"get_daily_summary", "get_daily_sleep"} {
@@ -348,7 +352,13 @@ func TestAuthenticatedMCPIntegration(t *testing.T) {
 			t.Fatalf("authenticated invocation failed: %v", err)
 		}
 	}
-	if reader.calls.Load() != 2 || issuer.calls.Load() < 4 {
+	rangeResult, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "get_sleep_summaries", Arguments: map[string]any{"start_date": "2026-12-01", "end_date": "2026-12-31"},
+	})
+	if err != nil || rangeResult.IsError {
+		t.Fatalf("authenticated range invocation failed: %v", err)
+	}
+	if reader.calls.Load() != 3 || issuer.calls.Load() < 5 {
 		t.Fatal("missing per-request authorization or invocations")
 	}
 	body := `{"jsonrpc":"2.0","id":99,"method":"initialize","params":{"padding":"` + strings.Repeat("x", 65<<10) + `"}}`
@@ -363,7 +373,7 @@ func TestAuthenticatedMCPIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	oversizedResponse.Body.Close()
-	if oversizedResponse.StatusCode != http.StatusRequestEntityTooLarge || reader.calls.Load() != 2 {
+	if oversizedResponse.StatusCode != http.StatusRequestEntityTooLarge || reader.calls.Load() != 3 {
 		t.Fatal("oversized MCP request was not rejected before tool invocation")
 	}
 	response, err := httpServer.Client().Get(httpServer.URL + "/mcp")

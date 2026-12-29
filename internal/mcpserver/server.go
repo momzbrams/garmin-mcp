@@ -17,6 +17,7 @@ import (
 type HealthReader interface {
 	DailySummary(context.Context, string) (*garmin.DailySummary, error)
 	DailySleep(context.Context, string) (*garmin.Sleep, error)
+	SleepSummaries(context.Context, string, string) ([]garmin.Sleep, error)
 }
 
 type DateInput struct {
@@ -31,6 +32,17 @@ type DailyOutput struct {
 type SleepOutput struct {
 	Date string        `json:"date"`
 	Data *garmin.Sleep `json:"data"`
+}
+
+type DateRangeInput struct {
+	StartDate string `json:"start_date" jsonschema:"First Garmin calendar date in YYYY-MM-DD format (inclusive); maximum 31 dates per request"`
+	EndDate   string `json:"end_date" jsonschema:"Last Garmin calendar date in YYYY-MM-DD format (inclusive); must not precede start_date"`
+}
+
+type SleepSummariesOutput struct {
+	StartDate string         `json:"start_date"`
+	EndDate   string         `json:"end_date"`
+	Data      []garmin.Sleep `json:"data"`
 }
 
 func New(reader HealthReader) *mcp.Server {
@@ -56,6 +68,25 @@ func New(reader HealthReader) *mcp.Server {
 		}
 		data, err := reader.DailySleep(ctx, input.Date)
 		return nil, SleepOutput{Date: input.Date, Data: data}, publicError(err)
+	})
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "get_sleep_summaries",
+		Description: "Read Garmin sleep summaries for up to 31 inclusive calendar dates, without timezone conversion. Returned dates may be sparse; absent days are unavailable, not zero. Durations are seconds, heart rate bpm, respiration breaths/minute and oxygen saturation percent. Reuses the exact-range cache when fresh; excludes GPS. Does not aggregate or diagnose sleep.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, input DateRangeInput) (*mcp.CallToolResult, SleepSummariesOutput, error) {
+		if !validDate(input.StartDate) || !validDate(input.EndDate) {
+			return nil, SleepSummariesOutput{}, garmin.ErrInvalidDate
+		}
+		start, _ := time.Parse(time.DateOnly, input.StartDate)
+		end, _ := time.Parse(time.DateOnly, input.EndDate)
+		if end.Before(start) || end.After(start.AddDate(0, 0, 30)) {
+			return nil, SleepSummariesOutput{}, errors.New("sleep range must contain 1 to 31 inclusive calendar dates")
+		}
+		data, err := reader.SleepSummaries(ctx, input.StartDate, input.EndDate)
+		if data == nil && err == nil {
+			data = []garmin.Sleep{}
+		}
+		return nil, SleepSummariesOutput{StartDate: input.StartDate, EndDate: input.EndDate, Data: data}, publicError(err)
 	})
 	return server
 }

@@ -26,8 +26,11 @@ This project is **not affiliated with, endorsed by, or sponsored by Garmin**. Ga
 
 - `get_daily_summary`: selected health measurements for one date.
 - `get_daily_sleep`: sleep measurements for one date.
+- `get_sleep_summaries`: sleep measurements for 1–31 inclusive calendar dates.
 
-Both require `{"date":"YYYY-MM-DD"}`, return structured JSON and text, and reuse the existing client cache. Calendar dates are passed through without timezone conversion. Missing fields are unavailable rather than zero; absent datasets and failed reads produce MCP tool errors. Both tools are read-only and exclude GPS.
+The daily tools require `{"date":"YYYY-MM-DD"}`. The range tool requires `{"start_date":"2026-12-01","end_date":"2026-12-31"}` and returns `{start_date, end_date, data: [...]}`. Reversed ranges, invalid dates, and ranges longer than 31 inclusive dates are rejected before reading data. Split larger periods into separate requests; automatic historical imports are not implemented.
+
+All tools return structured JSON and text, reuse the existing client cache, are read-only, and exclude GPS. Calendar dates are passed through without timezone conversion. Missing fields are unavailable rather than zero; absent datasets and failed reads produce MCP tool errors. A successful empty range returns `data: []`; sparse ranges preserve only the returned days without filling gaps. Daily and range reads use separate cache entries; repeated exact ranges reuse their own fresh cache.
 
 ### Planned
 
