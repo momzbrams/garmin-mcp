@@ -50,6 +50,9 @@ func fixtureClient(t *testing.T) (*garmin.Client, *atomic.Int64) {
 			return
 		}
 		reads.Add(1)
+		if serveDetailFixture(t, w, r) {
+			return
+		}
 		date := r.URL.Query().Get("calendarDate")
 		if date == "" {
 			date = r.URL.Query().Get("date")
@@ -254,7 +257,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Tools) != 11 {
+	if len(list.Tools) != 12 {
 		t.Fatalf("got %d tools", len(list.Tools))
 	}
 	found := map[string]bool{}
@@ -264,7 +267,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 			t.Fatalf("missing schemas/annotations for %s", tool.Name)
 		}
 	}
-	if !found["get_daily_summary"] || !found["get_daily_sleep"] || !found["get_sleep_summaries"] || !found["get_daily_hrv"] || !found["get_body_battery_reports"] || !found["get_weight_entries"] || !found["get_vo2_max_summaries"] || !found["get_stress_summaries"] || !found["get_daily_heart_rate"] || !found["get_daily_spo2"] || !found["search_activities"] {
+	if !found["get_daily_summary"] || !found["get_daily_sleep"] || !found["get_sleep_summaries"] || !found["get_daily_hrv"] || !found["get_body_battery_reports"] || !found["get_weight_entries"] || !found["get_vo2_max_summaries"] || !found["get_stress_summaries"] || !found["get_daily_heart_rate"] || !found["get_daily_spo2"] || !found["search_activities"] || !found["get_activity_details"] {
 		t.Fatalf("unexpected tools: %v", found)
 	}
 	for _, tc := range []struct {
@@ -301,6 +304,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	exerciseDailyHeartRate(t, ctx, session)
 	exerciseDailySpO2(t, ctx, session)
 	exerciseSearchActivities(t, ctx, session)
+	exerciseActivityDetails(t, ctx, session)
 	exerciseSleepSummaries(t, ctx, session)
 	exerciseBodyBatteryReports(t, ctx, session)
 	exerciseWeightEntries(t, ctx, session)
@@ -336,6 +340,14 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	if strings.Contains(string(limitedBody), "private") || strings.Contains(string(limitedBody), "synthetic-key") {
 		t.Fatal("activity rate limit leaked private data")
 	}
+	detailLimited, detailErr := session.CallTool(ctx, &mcp.CallToolParams{Name: "get_activity_details", Arguments: map[string]any{"activity_id": 429}})
+	if detailErr != nil || !detailLimited.IsError {
+		t.Fatal("expected detail rate limit error")
+	}
+	detailBody, _ := json.Marshal(detailLimited)
+	if strings.Contains(string(detailBody), "private") || strings.Contains(string(detailBody), "synthetic-key") {
+		t.Fatal("private detail error leaked")
+	}
 	if result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "unknown"}); err == nil && !result.IsError {
 		t.Fatal("unknown tool accepted")
 	}
@@ -359,7 +371,7 @@ func TestHTTPIntegration(t *testing.T) {
 	}
 	defer session.Close()
 	exerciseSession(t, ctx, session)
-	if reads.Load() != 49 { // Previous 40 reads plus eight activity pages and one activity absence.
+	if reads.Load() != 58 { // Previous 49 reads plus nine detail reads; repeated calls reuse cache.
 		t.Fatalf("upstream reads=%d; cache or validation failed", reads.Load())
 	}
 }

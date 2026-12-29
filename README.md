@@ -20,6 +20,7 @@ This project is **not affiliated with, endorsed by, or sponsored by Garmin**. Ga
 - **Weight entries:** all weight and selected body composition measurements for up to 364 inclusive local calendar dates; multiple entries per day are preserved.
 - **VO2 max summaries:** numerical generic, cycling and rowing measurements over up to 31 inclusive dates (local request limit).
 - **Stress summaries:** daily overall stress levels and high, medium, low and rest durations in seconds over up to 28 inclusive calendar dates.
+- **Activity details:** selected activity and split measurements by activity ID, with a separate persistent cache.
 - **Activity search:** one page of selected training summaries over up to 366 inclusive local dates, with explicit offsets and page sizes.
 - **Daily SpO2:** six saturation summary measurements from the dedicated official endpoint, in percent.
 - **Daily heart rate:** minimum, maximum, resting rate, trailing seven-day average resting rate and configured high/low thresholds from the dedicated official endpoint.
@@ -43,6 +44,7 @@ This project is **not affiliated with, endorsed by, or sponsored by Garmin**. Ga
 - `get_vo2_max_summaries`: VO2 max measurements by sport group for 1–31 inclusive calendar dates (local limit).
 - `get_stress_summaries`: daily stress levels and durations for 1–28 inclusive calendar dates.
 - `search_activities`: one page of activity summaries for 1–366 inclusive local calendar dates.
+- `get_activity_details`: selected summary and split measurements by positive activity ID.
 
 The daily tools require `{"date":"YYYY-MM-DD"}`. The range tools require `{"start_date":"2026-12-01","end_date":"2026-12-28"}` and return `{start_date, end_date, data: [...]}`. Reversed ranges, invalid dates, and ranges exceeding the tool limit (28 inclusive dates for stress, 31 for sleep/Body Battery/VO2 max, 364 for weight) are rejected before reading data. Split larger periods into separate requests; automatic historical imports are not implemented.
 
@@ -64,13 +66,17 @@ All tools return structured JSON and text, reuse the existing client cache, are 
 
 `search_activities` accepts `{"start_date":"2026-12-01","end_date":"2026-12-31","start":0,"limit":20}`. Dates are required; offset defaults to 0 and page size to 20. Local safeguards allow 1–99 entries per page, 1–366 inclusive dates and offsets through 2147483548; Garmin's maximum page size and date window are undocumented. Results use descending local-start order and exclude child activities. Each exact range/offset/size has its own cache entry. The response includes `start_date`, `end_date`, `start`, `limit`, `data` and, for nonempty pages, `next_start`. Continue until an empty page, including after a short page. `pagination_limit_reached: true` replaces continuation if the offset limit is exhausted. Pagination is not a snapshot; concurrent changes can cause duplicates or omissions. Automatic traversal and historical import remain planned.
 
-Activity results retain `activityId`, validated `startTimeLocal` (`YYYY-MM-DD HH:mm:ss`, no timezone conversion), type identifiers/keys and selected measurements: distance/elevation in meters, durations in seconds, speed in m/s, calories in kcal, heart rate in bpm, steps, power in watts and training effects as supplied. Missing/null measurements differ from zero. Activity names, descriptions, locations, owner profiles, comments, UTC timestamps, GPS, polylines and unknown fields are excluded from responses and persisted cache. Activity IDs are retained for future detail reads.
+Activity results retain `activityId`, validated `startTimeLocal` (`YYYY-MM-DD HH:mm:ss`, no timezone conversion), type identifiers/keys and selected measurements: distance/elevation in meters, durations in seconds, speed in m/s, calories in kcal, heart rate in bpm, steps, power in watts and training effects as supplied. Missing/null measurements differ from zero. Activity names, descriptions, locations, owner profiles, comments, UTC timestamps, GPS, polylines and unknown fields are excluded from responses and persisted cache. Activity IDs can be passed to `get_activity_details`.
+
+`get_activity_details` accepts `{"activity_id":123}` using an ID from search results and returns `{activity_id, data: {activityId, activityTypeDTO, summaryDTO, splitSummaries}}` with available fields only. This official endpoint has a nested contract distinct from the flat search response: power uses `averagePower` and aerobic training effect uses `trainingEffect`. The numerical allowlist includes distance, durations, elevation gain/loss, speed, energy, heart rate, power, training scores, cadence, steps, repetitions and sets. Units follow Garmin (meters, seconds, m/s, kcal, bpm, watts; running cadence in steps/min, cycling cadence in revolutions/min, swimming cadence in strokes/min); scores are passed through without interpretation or conversion.
+
+Summary and split local times use `YYYY-MM-DDTHH:mm:ss.fraction` with 1–9 fractional digits supported locally, without offsets or timezone conversion. Split type is validated against the pinned enum; up to 1000 split summaries are supported locally, with larger responses rejected rather than truncated. Missing/null measurements remain unavailable, zero remains zero, and empty split arrays are omitted. Returned IDs, when present, must match the requested ID. GPS, routes, profile/device metadata, UUIDs, names, descriptions, locations and UTC times are excluded from both responses and cache. ID-specific entries use the recent TTL (15 minutes by default) regardless of activity age. HTTP 204/null use the missing-data cache; HTTP 404 produces a missing-data tool error and is not cached. Other failures produce sanitized errors.
 
 ### Planned
 
 | Area | Intended capability |
 | --- | --- |
-| Data coverage | HRV ranges and detailed readings; raw heart rate readings; raw SpO2 readings; activity details, types and associated workouts |
+| Data coverage | HRV ranges and detailed readings; raw heart rate readings; raw SpO2 readings; activity types and associated workouts |
 | Synchronization | Batched requests, automatic activity pagination, and resumable historical imports |
 | Insights | Daily, weekly, monthly, and yearly comparisons through read-only MCP tools |
 | Remote access | Real-provider and ChatGPT acceptance testing of the implemented OAuth resource server |

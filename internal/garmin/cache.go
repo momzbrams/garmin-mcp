@@ -58,7 +58,7 @@ func (p CachePolicy) fresh(entry cacheEntry, req cacheRequest, now time.Time) bo
 	ttl := p.HistoryTTL
 	// Classify at retrieval time so a short-lived entry cannot become fresh
 	// again simply because its calendar date has aged out of the recent window.
-	if req.end >= entry.FetchedAt.UTC().AddDate(0, 0, -7).Format(time.DateOnly) {
+	if req.end == "" || req.end >= entry.FetchedAt.UTC().AddDate(0, 0, -7).Format(time.DateOnly) {
 		ttl = p.RecentTTL
 	}
 	data := bytes.TrimSpace(entry.Data)
@@ -243,7 +243,7 @@ func (s *jsonCache) save(ctx context.Context, entry cacheEntry) error {
 
 // healthData constrains persistence to the explicitly allowlisted models.
 type healthData interface {
-	DailySummary | Sleep | []Sleep | HRV | []BodyBatteryReport | []WeightEntry | []VO2MaxSummary | []StressSummary | HeartRate | SpO2 | []Activity
+	DailySummary | Sleep | []Sleep | HRV | []BodyBatteryReport | []WeightEntry | []VO2MaxSummary | []StressSummary | HeartRate | SpO2 | []Activity | ActivityDetails
 }
 
 func readHealth[T healthData](ctx context.Context, c *Client, req cacheRequest, path string, query url.Values, checks ...func(T) bool) (T, error) {
@@ -330,6 +330,8 @@ func validHealthDates[T healthData](data T, req cacheRequest) bool {
 		return err == nil && date >= req.start && date <= req.end
 	}
 	switch value := any(data).(type) {
+	case ActivityDetails:
+		return validActivityDetails(value)
 	case []Activity:
 		for _, item := range value {
 			if !validActivity(item, req.start, req.end) {

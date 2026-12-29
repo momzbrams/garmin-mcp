@@ -7,6 +7,7 @@ import (
 )
 
 var (
+	ErrInvalidActivityID = errors.New("garmin: expected a positive int64 activity ID")
 	ErrInvalidConfig     = errors.New("garmin: invalid client configuration")
 	ErrInvalidDate       = errors.New("garmin: expected a calendar date in YYYY-MM-DD format")
 	ErrInvalidRange      = errors.New("garmin: date range is reversed or exceeds the operation limit")
