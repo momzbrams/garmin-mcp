@@ -86,8 +86,8 @@ Duration and target values retain Garmin's encodings: TIME uses seconds, DISTANC
 
 | Area | Intended capability |
 | --- | --- |
-| Data coverage | HRV ranges and detailed readings; raw heart rate readings; raw SpO2 readings |
-| Synchronization | Historical health imports beyond sleep/daily summaries, multi-window activity imports, and incremental refresh |
+| Data coverage | MCP HRV range tools and detailed readings; raw heart rate readings; raw SpO2 readings |
+| Synchronization | Historical health imports beyond sleep/daily summaries/HRV, multi-window activity imports, and incremental refresh |
 | Insights | Daily, weekly, monthly, and yearly comparisons through read-only MCP tools |
 | Remote access | Real-provider and ChatGPT acceptance testing of the implemented OAuth resource server |
 | Self-hosting | Distroless Docker image, Coolify guidance, and an installation guide |
@@ -202,7 +202,7 @@ This mode imports activity summaries only and exits without starting MCP. Each r
 
 The importer follows short pages until an empty/204/null page. Cursor advancement counts raw rows; stored activities are deduplicated by positive activity ID, with the first occurrence retained. Missing IDs fail the page. After every page, the filtered archive and cursor are atomically saved together with owner/region/date/page-size isolation and private permissions. Restart resumes the next uncommitted page; a page already fetched before a failed checkpoint write can be replayed from the ordinary read cache. The internal Go method `Client.ImportActivityHistory` also returns the filtered archive for subsequent processing. Import archives are not yet consumed by MCP analysis tools.
 
-Local limits are 366 inclusive dates, 10,000 raw rows and 4 MiB of checkpoint data per import; exceeding a limit returns an error without advancing that page. Use smaller date ranges when needed. These are local safeguards, not Garmin guarantees. Pagination is not a snapshot: changes at Garmin can cause omissions despite ID deduplication. Prefer settled historical periods. Activity details, workouts, automatic activity date-window splitting and incremental refresh are separate future steps. Sleep and daily-summary imports are available separately below; other health imports remain planned.
+Local limits are 366 inclusive dates, 10,000 raw rows and 4 MiB of checkpoint data per import; exceeding a limit returns an error without advancing that page. Use smaller date ranges when needed. These are local safeguards, not Garmin guarantees. Pagination is not a snapshot: changes at Garmin can cause omissions despite ID deduplication. Prefer settled historical periods. Activity details, workouts, automatic activity date-window splitting and incremental refresh are separate future steps. Sleep, daily-summary and HRV imports are available separately below; other health imports remain planned.
 
 Checkpoints have no TTL, so completed imports perform no network requests on rerun. To deliberately reimport a completed period, use a new private cache directory and retain the old archive until validation. Corrupt checkpoints fail explicitly rather than silently restarting; restore a trusted backup or use a new private directory. Use only one process with the import cache at a time, including during MCP operation; concurrent processes are not coordinated. Archives contain plaintext health data and inherit the cache's retention and host-permission requirements. No GPS, profiles or free text are stored.
 
@@ -230,7 +230,19 @@ With the same private Garmin environment and persistent cache, this mode imports
 
 After each successful date, the filtered archive and cursor are saved atomically together. Dates are unique and chronological; replay of an uncommitted date cannot duplicate a stored record. HTTP 204/null advances the cursor without a fabricated record; missing/null measurements differ from zero. A successful record must carry the requested date. Corrupt checkpoints and date mismatches fail explicitly. The existing exact-request cache, retries and pacing are reused, including replay after interrupted storage. `Client.ImportDailySummaryHistory` returns the filtered archive to Go callers; MCP analysis tools do not yet consume it.
 
-The same owner/region/range isolation, private plaintext storage, single-process rule and retention requirements apply. Checkpoints have no TTL; completed runs make no further requests. Use a new private cache directory to refresh completed history. Garmin's actual historical availability is unknown. GPS, profiles, text and unknown fields remain excluded. Dedicated HRV and other remaining health imports are still planned.
+The same owner/region/range isolation, private plaintext storage, single-process rule and retention requirements apply. Checkpoints have no TTL; completed runs make no further requests. Use a new private cache directory to refresh completed history. Garmin's actual historical availability is unknown. GPS, profiles, text and unknown fields remain excluded. HRV imports are available below; dedicated imports for the remaining health metrics are still planned.
+
+## Resumable HRV history import
+
+```sh
+./garmin-mcp -import-hrv -start-date=2024-01-01 -end-date=2024-12-31 -max-batches=5
+```
+
+With the same private Garmin environment and persistent cache, this mode imports the existing daily HRV summary and numerical baseline. It reads 1–20 dates per run (default 5), with local limits of 3,660 inclusive dates and 4 MiB per archive. Repeat the same range until `complete: true`; the budget may change. Output contains only `hrv_count`, `processed_days` and `complete`; exit zero means the bounded run succeeded. This mode exits without starting MCP and cannot be combined with other import modes or activity pagination flags.
+
+A record must contain `hrvSummary.calendarDate` matching the requested date. Absent summaries/dates are rejected, while HTTP 204/null advances the cursor without a fabricated record. Numerical zero differs from missing/null, including within the baseline. Dates are unique and chronological. The existing private cache, bounded retries and pacing are reused; each date atomically commits the archive and cursor, allowing restart and replay without duplicates after a failed write. Corrupt checkpoints fail explicitly. `Client.ImportHRVHistory` returns the filtered archive to Go callers; MCP tools still use their existing reads.
+
+The other imports' owner/region/range isolation, single-process rule, plaintext retention requirements and no-TTL checkpoints also apply. Completed runs need no network; use a new private cache directory to refresh completed history. GPS, profiles, individual HRV readings, timestamps, status/feedback and unknown fields are excluded. No unit conversion or interpretation is added. Garmin's actual historical availability is unknown; other remaining health imports and incremental refresh are still planned.
 
 ## Local development
 
@@ -364,7 +376,7 @@ References: [official tunnel end-user guide](https://github.com/openai/tunnel-cl
 
 ## Limitations
 
-- **Incomplete product:** health imports beyond sleep/daily summaries, multi-window activity imports, analyses, container/VPS acceptance, and ChatGPT integration remain to be completed.
+- **Incomplete product:** health imports beyond sleep/daily summaries/HRV, multi-window activity imports, analyses, container/VPS acceptance, and ChatGPT integration remain to be completed.
 - **Local validation only:** no authenticated Garmin test, China-region acceptance test, MCP Inspector session, or real ChatGPT acceptance test has been completed.
 - **API-dependent coverage:** Garmin may omit measurements or attributes shown in its app. Device support, available history, and API responses can vary. A complete history is not guaranteed.
 - **Rate limits:** Garmin does not publish a fixed numeric quota in its FAQ. Local pacing and retries cannot guarantee uninterrupted access.
