@@ -101,14 +101,19 @@ func validActivity(item Activity, startDate, endDate string) bool {
 		if (kind.TypeID != nil && *kind.TypeID <= 0) || (kind.ParentTypeID != nil && *kind.ParentTypeID <= 0) {
 			return false
 		}
-		// Retain bounded machine keys, never arbitrary free text or URLs.
-		if len(kind.TypeKey) > 64 {
+		return validActivityTypeKey(kind.TypeKey)
+	}
+	return true
+}
+
+// Retain bounded machine keys, never arbitrary free text or URLs.
+func validActivityTypeKey(key string) bool {
+	if len(key) > 64 {
+		return false
+	}
+	for i, ch := range key {
+		if (ch < 'a' || ch > 'z') && (i == 0 || (ch < '0' || ch > '9') && ch != '_') {
 			return false
-		}
-		for i, ch := range kind.TypeKey {
-			if (ch < 'a' || ch > 'z') && (i == 0 || (ch < '0' || ch > '9') && ch != '_') {
-				return false
-			}
 		}
 	}
 	return true

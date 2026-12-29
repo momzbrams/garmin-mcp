@@ -50,6 +50,13 @@ func fixtureClient(t *testing.T) (*garmin.Client, *atomic.Int64) {
 			return
 		}
 		reads.Add(1)
+		if r.URL.Path == "/activity-service/activity/activityTypes/simple" {
+			if r.URL.RawQuery != "" {
+				t.Error("unexpected catalogue query")
+			}
+			fmt.Fprint(w, `[{"key":"cycling","parent":null,"displayName":"private-name","gps":{"latitude":45}},{"key":"gravel_cycling","parent":"cycling","userProfileId":123},{"key":"running"}]`)
+			return
+		}
 		if serveDetailFixture(t, w, r) {
 			return
 		}
@@ -257,7 +264,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Tools) != 12 {
+	if len(list.Tools) != 13 {
 		t.Fatalf("got %d tools", len(list.Tools))
 	}
 	found := map[string]bool{}
@@ -267,7 +274,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 			t.Fatalf("missing schemas/annotations for %s", tool.Name)
 		}
 	}
-	if !found["get_daily_summary"] || !found["get_daily_sleep"] || !found["get_sleep_summaries"] || !found["get_daily_hrv"] || !found["get_body_battery_reports"] || !found["get_weight_entries"] || !found["get_vo2_max_summaries"] || !found["get_stress_summaries"] || !found["get_daily_heart_rate"] || !found["get_daily_spo2"] || !found["search_activities"] || !found["get_activity_details"] {
+	if !found["get_daily_summary"] || !found["get_daily_sleep"] || !found["get_sleep_summaries"] || !found["get_daily_hrv"] || !found["get_body_battery_reports"] || !found["get_weight_entries"] || !found["get_vo2_max_summaries"] || !found["get_stress_summaries"] || !found["get_daily_heart_rate"] || !found["get_daily_spo2"] || !found["search_activities"] || !found["get_activity_details"] || !found["get_activity_types"] {
 		t.Fatalf("unexpected tools: %v", found)
 	}
 	for _, tc := range []struct {
@@ -305,6 +312,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	exerciseDailySpO2(t, ctx, session)
 	exerciseSearchActivities(t, ctx, session)
 	exerciseActivityDetails(t, ctx, session)
+	exerciseActivityTypes(t, ctx, session)
 	exerciseSleepSummaries(t, ctx, session)
 	exerciseBodyBatteryReports(t, ctx, session)
 	exerciseWeightEntries(t, ctx, session)
@@ -371,7 +379,7 @@ func TestHTTPIntegration(t *testing.T) {
 	}
 	defer session.Close()
 	exerciseSession(t, ctx, session)
-	if reads.Load() != 58 { // Previous 49 reads plus nine detail reads; repeated calls reuse cache.
+	if reads.Load() != 59 { // Previous 58 reads plus one catalogue read; repetitions reuse cache.
 		t.Fatalf("upstream reads=%d; cache or validation failed", reads.Load())
 	}
 }
