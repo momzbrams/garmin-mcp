@@ -19,9 +19,9 @@ type CalorieStatistics struct {
 	DailyAverage *float64 `json:"daily_average"`
 }
 
-// WeeklyActivity reports coverage per metric. Totals cover measured days only;
+// ActivityPeriod reports coverage per metric. Totals cover measured days only;
 // averages divide by that metric's measured days, never by missing dates.
-type WeeklyActivity struct {
+type ActivityPeriod struct {
 	StartDate          string            `json:"start_date"`
 	EndDate            string            `json:"end_date"`
 	CalendarDays       int               `json:"calendar_days"`
@@ -32,6 +32,9 @@ type WeeklyActivity struct {
 	BasalKilocalories  CalorieStatistics `json:"basal_kilocalories"`
 	Days               []DailyActivity   `json:"days"`
 }
+
+// WeeklyActivity retains the period statistics contract for a seven-day week.
+type WeeklyActivity = ActivityPeriod
 
 // WeekDates returns the Monday-through-Sunday calendar dates containing date.
 // A week crossing beyond four-digit years is rejected rather than truncated.
@@ -59,11 +62,18 @@ func AnalyzeWeeklyActivity(date string, summaries [7]*garmin.DailySummary) (Week
 	if err != nil {
 		return WeeklyActivity{}, err
 	}
-	out := WeeklyActivity{StartDate: dates[0], EndDate: dates[6], CalendarDays: 7, Days: make([]DailyActivity, 0, 7)}
+	return analyzeActivityPeriod(dates[:], summaries[:])
+}
+
+func analyzeActivityPeriod(dates []string, summaries []*garmin.DailySummary) (ActivityPeriod, error) {
+	if len(dates) == 0 || len(dates) != len(summaries) {
+		return ActivityPeriod{}, garmin.ErrInvalidResponse
+	}
+	out := ActivityPeriod{StartDate: dates[0], EndDate: dates[len(dates)-1], CalendarDays: len(dates), Days: make([]DailyActivity, 0, len(dates))}
 	for i, summary := range summaries {
 		day, err := AnalyzeDailyActivity(dates[i], summary)
 		if err != nil {
-			return WeeklyActivity{}, err
+			return ActivityPeriod{}, err
 		}
 		out.Days = append(out.Days, day)
 		if day.SourceAvailable {
@@ -74,7 +84,7 @@ func AnalyzeWeeklyActivity(date string, summaries [7]*garmin.DailySummary) (Week
 				out.Steps.Total = new(int64)
 			}
 			if *day.Steps > math.MaxInt64-*out.Steps.Total {
-				return WeeklyActivity{}, garmin.ErrInvalidResponse
+				return ActivityPeriod{}, garmin.ErrInvalidResponse
 			}
 			*out.Steps.Total += *day.Steps
 			out.Steps.MeasuredDays++
@@ -88,7 +98,7 @@ func AnalyzeWeeklyActivity(date string, summaries [7]*garmin.DailySummary) (Week
 			{&out.BasalKilocalories, day.BasalKilocalories},
 		} {
 			if err := metric.stat.add(metric.value); err != nil {
-				return WeeklyActivity{}, err
+				return ActivityPeriod{}, err
 			}
 		}
 	}
