@@ -87,7 +87,7 @@ Duration and target values retain Garmin's encodings: TIME uses seconds, DISTANC
 | Area | Intended capability |
 | --- | --- |
 | Data coverage | MCP HRV range tools and detailed readings; raw heart rate readings; raw SpO2 readings |
-| Synchronization | Refresh of health/detail/workout archives; activity-summary refresh is available below |
+| Synchronization | Refresh of remaining health/detail/workout archives; activity-summary and sleep refresh are available below |
 | Insights | Daily, weekly, monthly, and yearly comparisons through read-only MCP tools |
 | Remote access | Real-provider and ChatGPT acceptance testing of the implemented OAuth resource server |
 | Self-hosting | Distroless Docker image, Coolify guidance, and an installation guide |
@@ -274,6 +274,21 @@ This mode exits without starting MCP. It uses the existing grouped sleep endpoin
 Every successful window atomically commits the filtered archive and processed-date cursor together. Empty/204/null windows advance that cursor without inventing measurements or ending traversal early. Records require a valid date inside their window; repeated dates keep their first occurrence. The archive is sorted by date, with missing/null measurements distinct from zero. `Client.ImportSleepHistory` returns it to integrating Go callers. Archives and ordinary read caches remain separate; MCP analysis tools do not yet consume archives.
 
 The importer reuses existing retry, pacing, private-storage and exact-request-cache policies. Failed or cancelled windows do not advance the committed cursor; restart retries that window, using a fresh ordinary cache entry when available. Checkpoints have no TTL, are isolated by owner/region/date range and reject corruption explicitly. Completed imports make no further requests. Use a new private cache directory to refresh completed history. The 4 MiB archive limit, single-process rule, plaintext storage and retention requirements described for activity imports also apply. Daily-summary imports are also available below; dedicated imports for the remaining health metrics and incremental refresh remain planned.
+
+## Incremental sleep refresh
+
+```sh
+# Finish a matching -import-sleep archive first, using the same source dates.
+./garmin-mcp -refresh-sleep -start-date=2024-01-01 -end-date=2024-12-31 -refresh-start-date=2024-12-25 -refresh-end-date=2025-01-07 -refresh-revision=1 -max-batches=5
+```
+
+This mode seeds a separate rolling catalog from a completed matching `-import-sleep` archive in the same private cache. The source dates identify the catalog permanently; refresh dates select only the dates to recheck, in windows of at most 31 inclusive dates. Each run reads 1–20 windows (default 5). The targeted range may revisit historical dates or extend beyond the original end, while remaining within 3,660 inclusive dates from the source start. It cannot precede the source start. The source is unnecessary once the catalog has been created. Original imports, activity refresh and MCP reads are unchanged; no MCP server starts. Other import/refresh modes, HTTP transport and activity pagination/item flags cannot be combined with this mode.
+
+Start at revision 1, repeat the same revision and refresh bounds to resume, and increment by exactly one only after `complete: true`. A completed current revision returns without network. Older/skipped revisions, changed bounds within a revision and starting another before completion fail explicitly. Each new revision has a separate exact-window cache namespace, so older caches cannot hide corrections; a cached window of the same revision can still be replayed after failed storage.
+
+New dates are added, corrected records replace their entire filtered daily measurement, and identical records count as unchanged. Duplicate dates keep their first occurrence per revision. The catalog remains unique and chronological, preserving missing/null measurements separately from zero. Missing dates and empty/204/null windows retain previous records, advance the processed-date cursor and do not stop traversal early; no measurements are invented. Catalog, cursor, deduplication state and counters commit atomically together after every window. Errors, cancellation and failed writes preserve committed progress. During an unfinished revision the catalog contains only its committed updates. Output contains only `revision`, `sleep_count`, `added`, `updated`, `unchanged`, `processed_days` (dates processed in this revision, including absent days) and `complete`. `Client.RefreshSleepHistory` returns the catalog to Go callers.
+
+Local limits are 3,660 dated records and 4 MiB per checkpoint. The same private permissions, owner/region/source-range isolation, single-process rule, plaintext retention requirements and no-TTL checkpoints apply. Corrupt sources/checkpoints fail explicitly. GPS, identifiers, profiles, timestamps, free text and unknown fields remain excluded. Dates outside the selected range, gaps between refresh ranges and source deletions are not inferred or reconciled automatically. Other health/detail/workout archive refresh remains planned.
 
 ## Resumable daily-summary history import
 

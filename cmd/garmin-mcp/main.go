@@ -42,6 +42,7 @@ func run(ctx context.Context, args []string) error {
 	importWorkouts := flags.Bool("import-activity-workouts", false, "import workouts from a completed activity-range archive, then exit")
 	maxItems := flags.Int("max-items", 5, "maximum activity detail/workout reads this run (1-20)")
 	refreshActivities := flags.Bool("refresh-activities", false, "refresh a targeted activity date range in a separate rolling catalog, then exit")
+	refreshSleep := flags.Bool("refresh-sleep", false, "refresh targeted sleep dates in a separate rolling catalog, then exit")
 	refreshStart := flags.String("refresh-start-date", "", "inclusive targeted refresh start date")
 	refreshEnd := flags.String("refresh-end-date", "", "inclusive targeted refresh end date")
 	refreshRevision := flags.Int64("refresh-revision", 0, "refresh revision: start at 1, resume unchanged, increment after completion")
@@ -76,10 +77,15 @@ func run(ctx context.Context, args []string) error {
 	if setFlags["max-items"] && !*importDetails && !*importWorkouts {
 		return errors.New("max-items requires an activity details or workouts import mode")
 	}
-	if !*refreshActivities && (setFlags["refresh-start-date"] || setFlags["refresh-end-date"] || setFlags["refresh-revision"]) {
-		return errors.New("refresh arguments require refresh-activities")
+	if !*refreshActivities && !*refreshSleep && (setFlags["refresh-start-date"] || setFlags["refresh-end-date"] || setFlags["refresh-revision"]) {
+		return errors.New("refresh arguments require refresh-activities or refresh-sleep")
 	}
-	if *refreshActivities {
+	if *refreshSleep {
+		if *refreshActivities || *importDetails || *importWorkouts || *importActivities || *importActivityRange || *importSleep || *importSummary || *importHRV || *importBodyBattery || *importStress || *importHeartRate || *importSpO2 || *importWeight || *importVO2Max || *transport != "stdio" || setFlags["page-size"] || setFlags["max-pages"] || setFlags["max-items"] ||
+			(garmin.SleepRefreshQuery{StartDate: *startDate, EndDate: *endDate, RefreshStartDate: *refreshStart, RefreshEndDate: *refreshEnd, Revision: *refreshRevision, MaxBatches: *maxBatches}).Validate() != nil {
+			return errors.New("invalid sleep refresh arguments")
+		}
+	} else if *refreshActivities {
 		if *importDetails || *importWorkouts || *importActivities || *importActivityRange || *importSleep || *importSummary || *importHRV || *importBodyBattery || *importStress || *importHeartRate || *importSpO2 || *importWeight || *importVO2Max || *transport != "stdio" || setFlags["max-items"] || setFlags["max-batches"] ||
 			(garmin.ActivityRefreshQuery{StartDate: *startDate, EndDate: *endDate, RefreshStartDate: *refreshStart, RefreshEndDate: *refreshEnd, Revision: *refreshRevision, PageSize: *pageSize, MaxPages: *maxPages}).Validate() != nil {
 			return errors.New("invalid activity refresh arguments")
@@ -152,7 +158,7 @@ func run(ctx context.Context, args []string) error {
 			(garmin.ActivitySearch{StartDate: *startDate, EndDate: *endDate, Limit: *pageSize}).Validate() != nil {
 			return errors.New("invalid activity import arguments")
 		}
-	} else if !*importSleep && !*importSummary && !*importHRV && !*importBodyBattery && !*importStress && !*importHeartRate && !*importSpO2 && !*importWeight && !*importVO2Max && !*importActivityRange && !*importDetails && !*importWorkouts && !*refreshActivities {
+	} else if !*importSleep && !*importSummary && !*importHRV && !*importBodyBattery && !*importStress && !*importHeartRate && !*importSpO2 && !*importWeight && !*importVO2Max && !*importActivityRange && !*importDetails && !*importWorkouts && !*refreshActivities && !*refreshSleep {
 		invalidImportFlag := false
 		flags.Visit(func(f *flag.Flag) {
 			switch f.Name {
@@ -196,6 +202,11 @@ func run(ctx context.Context, args []string) error {
 		return errors.New("invalid private Garmin configuration or unavailable cache")
 	}
 	defer client.Close()
+	if *refreshSleep {
+		return runSleepRefresh(ctx, client, garmin.SleepRefreshQuery{
+			StartDate: *startDate, EndDate: *endDate, RefreshStartDate: *refreshStart, RefreshEndDate: *refreshEnd, Revision: *refreshRevision, MaxBatches: *maxBatches,
+		}, os.Stdout)
+	}
 	if *refreshActivities {
 		return runActivityRefresh(ctx, client, garmin.ActivityRefreshQuery{
 			StartDate: *startDate, EndDate: *endDate, RefreshStartDate: *refreshStart, RefreshEndDate: *refreshEnd, Revision: *refreshRevision, PageSize: *pageSize, MaxPages: *maxPages,
