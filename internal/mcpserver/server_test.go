@@ -307,7 +307,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Tools) != 19 {
+	if len(list.Tools) != 20 {
 		t.Fatalf("got %d tools", len(list.Tools))
 	}
 	found := map[string]bool{}
@@ -325,6 +325,9 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	}
 	if !found["compare_weekly_activity"] {
 		t.Fatal("weekly comparison tool missing")
+	}
+	if !found["compare_monthly_activity"] {
+		t.Fatal("monthly comparison tool not found")
 	}
 	if !found["analyze_monthly_activity"] {
 		t.Fatal("monthly analysis tool missing")
@@ -367,6 +370,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	exerciseWeeklyActivityAnalysis(t, ctx, session)
 	exerciseWeeklyActivityComparison(t, ctx, session)
 	exerciseMonthlyActivityAnalysis(t, ctx, session)
+	exerciseMonthlyActivityComparison(t, ctx, session)
 	exerciseDailyHRV(t, ctx, session)
 	exerciseDailyHeartRate(t, ctx, session)
 	exerciseDailySpO2(t, ctx, session)

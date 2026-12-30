@@ -27,13 +27,16 @@ type WeeklyActivityChanges struct {
 	BasalKilocalories  WeeklyCalorieChanges `json:"basal_kilocalories"`
 }
 
-// WeeklyActivityComparison retains both weeks' daily data and coverage.
+// ActivityPeriodComparison retains both periods' daily data and coverage.
 // Totals are compared as measured, without normalization or extrapolation.
-type WeeklyActivityComparison struct {
-	Baseline WeeklyActivity        `json:"baseline"`
-	Current  WeeklyActivity        `json:"current"`
+type ActivityPeriodComparison struct {
+	Baseline ActivityPeriod        `json:"baseline"`
+	Current  ActivityPeriod        `json:"current"`
 	Changes  WeeklyActivityChanges `json:"changes"`
 }
+
+// WeeklyActivityComparison preserves the weekly comparison contract.
+type WeeklyActivityComparison = ActivityPeriodComparison
 
 // CompareWeeklyActivity reuses validated weekly aggregates and daily-change
 // arithmetic. Each input is Monday-ordered; nil days represent missing sources.
@@ -46,7 +49,11 @@ func CompareWeeklyActivity(baselineDate, date string, baseline, current [7]*garm
 	if err != nil {
 		return WeeklyActivityComparison{}, err
 	}
-	out := WeeklyActivityComparison{Baseline: before, Current: after}
+	return compareActivityPeriods(before, after), nil
+}
+
+func compareActivityPeriods(before, after ActivityPeriod) ActivityPeriodComparison {
+	out := ActivityPeriodComparison{Baseline: before, Current: after}
 	out.Changes.Steps.MeasuredDaysEqual = before.Steps.MeasuredDays == after.Steps.MeasuredDays
 	out.Changes.Steps.DailyAverage = FloatChange(calorieChange(before.Steps.DailyAverage, after.Steps.DailyAverage))
 	if before.Steps.Total != nil && after.Steps.Total != nil {
@@ -56,7 +63,7 @@ func CompareWeeklyActivity(baselineDate, date string, baseline, current [7]*garm
 	out.Changes.TotalKilocalories = weeklyCalorieChanges(before.TotalKilocalories, after.TotalKilocalories)
 	out.Changes.ActiveKilocalories = weeklyCalorieChanges(before.ActiveKilocalories, after.ActiveKilocalories)
 	out.Changes.BasalKilocalories = weeklyCalorieChanges(before.BasalKilocalories, after.BasalKilocalories)
-	return out, nil
+	return out
 }
 
 func weeklyCalorieChanges(before, after CalorieStatistics) WeeklyCalorieChanges {
