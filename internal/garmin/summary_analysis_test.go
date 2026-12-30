@@ -129,3 +129,26 @@ func TestArchivedSummariesValidationCancellationAndCorruption(t *testing.T) {
 		t.Fatal("corrupt archive accepted", err)
 	}
 }
+
+func TestArchivedSummariesIgnoreDisjointInvalidCheckpoints(t *testing.T) {
+	c, _ := newTestClientConfig(t, func(http.ResponseWriter, *http.Request) { t.Error("unexpected network") }, Config{CacheDir: filepath.Join(t.TempDir(), "cache")})
+	ctx := context.Background()
+	const date = "2024-02-29"
+	for _, bounds := range [][2]string{{"2020-01-01", "2020-01-02"}, {"2025-01-01", "2025-01-02"}} {
+		saveAnalysisImport(t, c, SummaryImport{StartDate: bounds[0], EndDate: bounds[1], ProcessedDays: 3, Complete: true, Data: []DailySummary{}}, c.now())
+	}
+	// A refresh can extend a source range forward, so only a later start
+	// safely excludes it without knowing the catalog's coverage end.
+	if err := c.saveSummaryRefresh(ctx, c.cache.key(cacheRequest{"daily-summary-refresh-v1", "2025-01-01", "2025-01-02"}), SummaryRefresh{
+		StartDate: "2025-01-01", EndDate: "2025-01-02",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	saveAnalysisImport(t, c, SummaryImport{StartDate: date, EndDate: date, ProcessedDays: 1, Complete: true,
+		Data: []DailySummary{{CalendarDate: date, TotalSteps: new(int64(1234))}}}, c.now())
+
+	rows, err := c.ArchivedDailySummaries(ctx, date, date)
+	if err != nil || len(rows) != 1 || rows[date] == nil || *rows[date].TotalSteps != 1234 {
+		t.Fatalf("unrelated archive prevented reading the requested date: %v", err)
+	}
+}

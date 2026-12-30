@@ -102,7 +102,8 @@ func archivedRows[T any](ctx context.Context, c *Client, startDate, endDate, imp
 				EndDate   string `json:"end_date"`
 				PageSize  int    `json:"page_size"`
 			}
-			if json.Unmarshal(entry.Data, &bounds) != nil || validateRange(bounds.StartDate, bounds.EndDate, MaxSummaryImportDays) != nil {
+			if json.Unmarshal(entry.Data, &bounds) != nil || validateRange(bounds.StartDate, bounds.EndDate, MaxSummaryImportDays) != nil ||
+				bounds.StartDate > endDate {
 				continue
 			}
 			suffix := ""
@@ -114,6 +115,10 @@ func archivedRows[T any](ctx context.Context, c *Client, startDate, endDate, imp
 			}
 			refresh := key == c.cache.key(cacheRequest{refreshDataset + suffix, bounds.StartDate, bounds.EndDate})
 			if !refresh && key != c.cache.key(cacheRequest{importDataset + suffix, bounds.StartDate, bounds.EndDate}) {
+				continue
+			}
+			// Only refresh catalogs can cover dates beyond the original range.
+			if !refresh && bounds.EndDate < startDate {
 				continue
 			}
 			snapshot, err := decode(entry.Data, bounds.StartDate, bounds.EndDate, refresh)
