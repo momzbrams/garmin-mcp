@@ -40,7 +40,7 @@
         <a class="nav-github" href="https://github.com/momzbrams/garmin-mcp">GitHub <span aria-hidden="true">↗</span></a>
       </nav>
     </header>
-    <main id="main">
+    <main id="main" tabindex="-1">
       <section class="hero wrap" id="top" aria-labelledby="hero-title">
         <div class="hero-copy">
           <div class="eyebrow"><span class="pulse" aria-hidden="true"></span> OPEN SOURCE · SELF-HOSTED · READ-ONLY</div>
@@ -60,7 +60,7 @@
           <div class="node node-ai"><span class="node-icon ai-icon">✳</span><span>CHATGPT</span><strong>Useful context</strong><small>Ask about your trends</small></div>
           <div class="art-caption"><span class="lock" aria-hidden="true">◈</span> You control the server and its cache</div>
         </div>
-        <div class="hero-stats" aria-label="Project overview">
+        <div class="hero-stats" role="group" aria-label="Project overview">
           <div><strong>28</strong><span>read-only tools</span></div>
           <div><strong>Go</strong><span>official MCP SDK</span></div>
           <div><strong>0</strong><span>database services</span></div>
@@ -71,10 +71,10 @@
       <section class="section wrap" id="capabilities" aria-labelledby="cap-title">
         <div class="section-heading"><div><div class="eyebrow">A CLEARER VIEW OF YOUR DATA</div><h2 id="cap-title">The details add up.</h2></div><p>Ask questions in ChatGPT. Garmin MCP reads selected data from Garmin's official Personal API and returns structured results with their coverage intact.</p></div>
         <div class="feature-grid">
-          <article class="feature-card feature-tall"><div class="feature-symbol symbol-lime">⌁</div><div class="card-label">01 / WELLNESS</div><h3>Health, at a glance.</h3><p>Explore steps, calories, sleep, HRV, Body Battery, stress, heart rate, SpO₂, weight and VO₂ max when Garmin provides them.</p><div class="mini-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article>
-          <article class="feature-card"><div class="feature-symbol symbol-blue">↗</div><div class="card-label">02 / TRAINING</div><h3>Training in detail.</h3><p>Search activities, inspect selected details and splits, and read structured workout steps.</p><div class="activity-line" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div></article>
-          <article class="feature-card"><div class="feature-symbol symbol-orange">◷</div><div class="card-label">03 / ANALYSIS</div><h3>Patterns over time.</h3><p>Compare periods for sleep, grouped health metrics and sport volume. Review measured days and missing values alongside totals.</p><div class="comparison" aria-hidden="true"><span>BASELINE</span><span class="compare-arrow">→</span><span>PERIOD</span><b>+12%</b></div></article>
-          <article class="feature-card"><div class="feature-symbol symbol-violet">↺</div><div class="card-label">04 / HISTORY</div><h3>Build continuity.</h3><p>Run bounded, resumable imports and targeted refreshes. Archive-aware analyses can work offline when the requested dates are covered.</p><div class="archive-pills" aria-hidden="true"><i>IMPORT</i><b>→</b><i>REFRESH</i><b>→</b><i>ANALYZE</i></div></article>
+          <article class="feature-card feature-tall"><div class="feature-symbol symbol-lime" aria-hidden="true">⌁</div><div class="card-label">01 / WELLNESS</div><h3>Health, at a glance.</h3><p>Explore steps, calories, sleep, HRV, Body Battery, stress, heart rate, SpO₂, weight and VO₂ max when Garmin provides them.</p><div class="mini-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article>
+          <article class="feature-card"><div class="feature-symbol symbol-blue" aria-hidden="true">↗</div><div class="card-label">02 / TRAINING</div><h3>Training in detail.</h3><p>Search activities, inspect selected details and splits, and read structured workout steps.</p><div class="activity-line" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div></article>
+          <article class="feature-card"><div class="feature-symbol symbol-orange" aria-hidden="true">◷</div><div class="card-label">03 / ANALYSIS</div><h3>Patterns over time.</h3><p>Compare periods for sleep, grouped health metrics and sport volume. Review measured days and missing values alongside totals.</p><div class="comparison" aria-hidden="true"><span>BASELINE</span><span class="compare-arrow">→</span><span>PERIOD</span><b>+12%</b></div></article>
+          <article class="feature-card"><div class="feature-symbol symbol-violet" aria-hidden="true">↺</div><div class="card-label">04 / HISTORY</div><h3>Build continuity.</h3><p>Run bounded, resumable imports and targeted refreshes. Archive-aware analyses can work offline when the requested dates are covered.</p><div class="archive-pills" aria-hidden="true"><i>IMPORT</i><b>→</b><i>REFRESH</i><b>→</b><i>ANALYZE</i></div></article>
         </div>
       </section>
 
@@ -99,15 +99,17 @@
             <li><span>03</span><div><h3>Build and start</h3><p>Check the Compose configuration, build the image, start the service and confirm local readiness.</p></div></li>
             <li><span>04</span><div><h3>Connect ChatGPT</h3><p>Select the same Secure MCP Tunnel in ChatGPT, then try a known date with a read-only question.</p></div></li>
           </ol>
-          <div class="code-panel"><div class="code-head"><div><span class="code-dot"></span><span class="code-dot"></span><span class="code-dot"></span></div><span>TERMINAL · DOCKER COMPOSE</span><button class="copy-button" type="button" aria-label="Copy install commands" data-copy="git clone --branch develop https://github.com/momzbrams/garmin-mcp.git&#10;cd garmin-mcp&#10;umask 077&#10;cp .env.example .env&#10;chmod 600 .env&#10;docker compose config --quiet&#10;docker compose build&#10;docker compose up -d">Copy</button></div>
-            <pre><code><span class="prompt">$</span> git clone --branch develop https://github.com/momzbrams/garmin-mcp.git
+          <div class="code-panel"><div class="code-head"><div><span class="code-dot"></span><span class="code-dot"></span><span class="code-dot"></span></div><span>TERMINAL · DOCKER COMPOSE</span><button class="copy-button" type="button" aria-label="Copy install commands" data-copy="git clone --branch develop https://github.com/momzbrams/garmin-mcp.git&#10;cd garmin-mcp&#10;umask 077 &amp;&amp; cp .env.example .env&#10;chmod 600 .env&#10;# Fill private values in .env using a local editor&#10;docker compose config --quiet&#10;docker compose build&#10;docker compose up -d&#10;docker compose ps&#10;docker compose exec garmin-tunnel /usr/local/bin/tunnel-healthcheck -ready">Copy</button></div>
+            <pre role="region" tabindex="0" aria-label="Docker installation commands"><code><span class="prompt">$</span> git clone --branch develop https://github.com/momzbrams/garmin-mcp.git
 <span class="prompt">$</span> cd garmin-mcp
 <span class="prompt">$</span> umask 077 &amp;&amp; cp .env.example .env
 <span class="prompt">$</span> chmod 600 .env
 <span class="comment"># Fill private values in .env using a local editor</span>
 <span class="prompt">$</span> docker compose config --quiet
 <span class="prompt">$</span> docker compose build
-<span class="prompt">$</span> docker compose up -d</code></pre>
+<span class="prompt">$</span> docker compose up -d
+<span class="prompt">$</span> docker compose ps
+<span class="prompt">$</span> docker compose exec garmin-tunnel /usr/local/bin/tunnel-healthcheck -ready</code></pre>
             <div class="code-foot"><span>Compose starts the tunnel runtime and MCP server together.</span><span class="secure-label">● PRIVATE CONFIG</span></div>
           </div>
         </div>

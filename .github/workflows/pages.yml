@@ -30,8 +30,8 @@ jobs:
           test -s site/styles.css
           test -s site/script.js
           test -s site/favicon.svg
-          if find site -type f \( -name '*.md' -o -name '.env*' -o -name '*.pem' -o -name '*.key' \) | grep -q .; then
-            echo 'Internal documentation or credential-like file found in Pages artifact.' >&2
+          if find site -mindepth 1 ! \( -type f \( -path 'site/index.html' -o -path 'site/styles.css' -o -path 'site/script.js' -o -path 'site/favicon.svg' \) \) -print -quit | grep -q .; then
+            echo 'Unexpected file, directory or symlink found in Pages artifact.' >&2
             exit 1
           fi
       - name: Upload Pages artifact
