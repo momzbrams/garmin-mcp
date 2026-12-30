@@ -44,6 +44,8 @@ This project is **not affiliated with, endorsed by, or sponsored by Garmin**. Ga
 - `compare_monthly_activity`: monthly step/calorie total and daily-average changes with explicit measurement coverage.
 - `compare_yearly_activity`: calendar-year step/calorie total and daily-average changes with explicit measurement coverage.
 - `analyze_yearly_activity`: full calendar-year step/calorie totals, averages and measurement coverage.
+- `analyze_sleep_period`: grouped sleep statistics for explicit daily through yearly date ranges.
+- `compare_sleep_periods`: sleep-duration, awakening-count and nocturnal-measurement changes between two explicit periods.
 - `get_daily_sleep`: sleep measurements for one date.
 - `get_daily_hrv`: selected HRV summary measurements for one date.
 - `get_daily_spo2`: selected blood oxygen saturation measurements for one date.
@@ -108,13 +110,25 @@ All eight step/calorie analysis and comparison tools first consult local daily-s
 
 `analyze_yearly_activity` accepts `{"date":"2024-02-29"}` and returns the full containing calendar year (365 or 366 days), using the same period calculation and archive/cache lookup as `compare_yearly_activity`. Output includes chronological daily analyses, `calendar_days`, `source_days`, and per-metric `measured_days`, `total` and `daily_average`. Totals cover measured days only; each average divides by that metric's measured days. Unavailable statistics remain explicit nulls, while measured zero counts as data. Years 0000–9999 and Gregorian leap-century rules are supported; the year is never truncated to today. At most 366 daily reads are needed, and other anchors or tools reuse the same daily cache entries. Imported coverage enables offline analysis; uncovered dates may require hundreds of paced API requests and exceed caller timeouts. Archives have no freshness guarantee and are not automatically refreshed. Invalid dates, invalid source data, aggregate overflow, cancellation and failed reads return sanitized errors without partial output. No extrapolation, timezone conversion or medical interpretation is performed.
 
+`analyze_sleep_period` accepts `{"start_date":"2024-02-01","end_date":"2024-02-29"}`. The inclusive range may contain 1–366 dates: select one date for a daily report or explicit week/month/year boundaries. It returns `calendar_days`, `source_days`, chronological `source_dates`, and these grouped statistics:
+
+- `durations_seconds`: `sleep`, `nap`, `deep`, `light`, `rem`, `awake`, `unmeasurable`; each has `measured_days`, an exact integer `total` and `daily_average`.
+- `counts.awakenings`: the same count/total/average contract for reported awakenings.
+- `measurements`: `average_spo2`, `lowest_spo2`, `respiration`, `heart_rate`, `stress`; each has its own `measured_days` and `daily_average`. SpO2 is percent, respiration breaths/minute, heart rate bpm, and stress is the unconverted Garmin value. `lowest_spo2` averages reported daily minima; it is not a period minimum. Physiological measurements have no summed total.
+
+A present source with no measurements counts toward source coverage only. Missing fields/sources remain unavailable, while measured zero counts as data. Averages divide by each metric's measured dates. Durations and awakening counts must be nonnegative integers; measurements must be nonnegative and finite, and SpO2 must be in 0–100. Negative sentinel values are rejected, not silently reinterpreted. Invalid data, overflow or a failed read returns a sanitized error without a partial report. No missing stages, time in bed, sleep efficiency or medical conclusions are inferred.
+
+`compare_sleep_periods` accepts `{"baseline_start_date":"2024-01-01","baseline_end_date":"2024-01-31","start_date":"2024-02-01","end_date":"2024-02-29"}`. Each period has the same 1–366-date bound and is validated before reads. The response retains both reports and per-metric `changes`: duration/count totals and daily averages, and physiological daily averages only. `absolute = current - baseline`; `percent = absolute / baseline * 100`. Missing operands yield null changes; zero baseline or nonrepresentable percent yields null percent while retaining absolute. `measured_days_equal` compares counts, not completeness. Unequal lengths/coverage are never normalized or extrapolated; reverse order, identical and overlapping periods are supported.
+
+Both sleep tools first read sleep archives in the configured private cache using the same owner/region isolation and snapshot selection as step/calorie analysis: completed refresh catalogs precede committed import dates, then newer checkpoint timestamp and cache key break ties. Archives have no freshness guarantee and incomplete refresh catalogs are ignored. Processed absence is distinct from uncovered dates; refresh gaps do not establish absence. Uncovered contiguous dates use existing exact-range sleep-summary caches/API windows of at most 31 dates. A wholly uncovered year needs twelve requests; fragmented archive gaps can require more. Within a comparison, shared dates (including absences) are read once. Importing sleep history enables offline analysis and comparison after restart, without relying on a fresh ordinary read cache. The tools do not import or refresh archives automatically. Local archive discovery scans the cache per period, and network pacing/caller timeouts still apply. Existing sleep read tools are unchanged.
+
 ### Planned
 
 | Area | Intended capability |
 | --- | --- |
 | Data coverage | MCP HRV range tools and detailed readings; raw heart rate readings; raw SpO2 readings |
 | Synchronization | Refresh of remaining health/detail/workout archives; activity-summary and sleep refresh are available below |
-| Insights | Analyses and comparisons for other health metrics through read-only MCP tools |
+| Insights | Analyses and comparisons for health metrics beyond sleep and steps/calories through read-only MCP tools |
 | Remote access | Real-provider and ChatGPT acceptance testing of the implemented OAuth resource server |
 | Self-hosting | Distroless Docker image, Coolify guidance, and an installation guide |
 

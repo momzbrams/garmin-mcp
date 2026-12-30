@@ -79,15 +79,8 @@ func analyzeActivityPeriod(dates []string, summaries []*garmin.DailySummary) (Ac
 		if day.SourceAvailable {
 			out.SourceDays++
 		}
-		if day.Steps != nil {
-			if out.Steps.Total == nil {
-				out.Steps.Total = new(int64)
-			}
-			if *day.Steps > math.MaxInt64-*out.Steps.Total {
-				return ActivityPeriod{}, garmin.ErrInvalidResponse
-			}
-			*out.Steps.Total += *day.Steps
-			out.Steps.MeasuredDays++
+		if err := out.Steps.add(day.Steps); err != nil {
+			return ActivityPeriod{}, err
 		}
 		for _, metric := range []struct {
 			stat  *CalorieStatistics
@@ -102,10 +95,7 @@ func analyzeActivityPeriod(dates []string, summaries []*garmin.DailySummary) (Ac
 			}
 		}
 	}
-	if out.Steps.MeasuredDays > 0 {
-		average := float64(*out.Steps.Total) / float64(out.Steps.MeasuredDays)
-		out.Steps.DailyAverage = &average
-	}
+	out.Steps.finish()
 	for _, stat := range []*CalorieStatistics{&out.TotalKilocalories, &out.ActiveKilocalories, &out.BasalKilocalories} {
 		if stat.MeasuredDays > 0 {
 			average := *stat.Total / float64(stat.MeasuredDays)
@@ -129,4 +119,30 @@ func (s *CalorieStatistics) add(value *float64) error {
 	*s.Total = total
 	s.MeasuredDays++
 	return nil
+}
+
+// add is shared by exact nonnegative step, duration and event-count totals.
+func (s *StepStatistics) add(value *int64) error {
+	if value == nil {
+		return nil
+	}
+	if *value < 0 {
+		return garmin.ErrInvalidResponse
+	}
+	if s.Total == nil {
+		s.Total = new(int64)
+	}
+	if *value > math.MaxInt64-*s.Total {
+		return garmin.ErrInvalidResponse
+	}
+	*s.Total += *value
+	s.MeasuredDays++
+	return nil
+}
+
+func (s *StepStatistics) finish() {
+	if s.MeasuredDays > 0 {
+		average := float64(*s.Total) / float64(s.MeasuredDays)
+		s.DailyAverage = &average
+	}
 }

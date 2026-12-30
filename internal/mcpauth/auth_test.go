@@ -397,7 +397,7 @@ func TestAuthenticatedMCPIntegration(t *testing.T) {
 		t.Fatal("unexpected identity")
 	}
 	tools, err := session.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 22 {
+	if err != nil || len(tools.Tools) != 24 {
 		t.Fatal("tool discovery failed")
 	}
 	for _, name := range []string{"get_daily_summary", "get_daily_sleep", "get_daily_hrv", "get_daily_heart_rate", "get_daily_spo2", "analyze_daily_activity"} {
@@ -480,7 +480,15 @@ func TestAuthenticatedMCPIntegration(t *testing.T) {
 	if err != nil || yearlyAnalysis.IsError {
 		t.Fatalf("authenticated yearly analysis failed: %v", err)
 	}
-	if reader.calls.Load() != 826 || issuer.calls.Load() < 24 {
+	sleepAnalysis, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "analyze_sleep_period", Arguments: map[string]any{"start_date": "2026-12-01", "end_date": "2026-12-31"}})
+	if err != nil || sleepAnalysis.IsError {
+		t.Fatalf("authenticated sleep analysis failed: %v", err)
+	}
+	sleepComparison, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "compare_sleep_periods", Arguments: map[string]any{"baseline_start_date": "2026-12-01", "baseline_end_date": "2026-12-31", "start_date": "2026-12-01", "end_date": "2026-12-31"}})
+	if err != nil || sleepComparison.IsError {
+		t.Fatalf("authenticated sleep comparison failed: %v", err)
+	}
+	if reader.calls.Load() != 828 || issuer.calls.Load() < 26 {
 		t.Fatal("missing per-request authorization or invocations")
 	}
 	body := `{"jsonrpc":"2.0","id":99,"method":"initialize","params":{"padding":"` + strings.Repeat("x", 65<<10) + `"}}`
@@ -495,7 +503,7 @@ func TestAuthenticatedMCPIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	oversizedResponse.Body.Close()
-	if oversizedResponse.StatusCode != http.StatusRequestEntityTooLarge || reader.calls.Load() != 826 {
+	if oversizedResponse.StatusCode != http.StatusRequestEntityTooLarge || reader.calls.Load() != 828 {
 		t.Fatal("oversized MCP request was not rejected before tool invocation")
 	}
 	response, err := httpServer.Client().Get(httpServer.URL + "/mcp")

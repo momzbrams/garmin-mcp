@@ -54,12 +54,7 @@ func CompareWeeklyActivity(baselineDate, date string, baseline, current [7]*garm
 
 func compareActivityPeriods(before, after ActivityPeriod) ActivityPeriodComparison {
 	out := ActivityPeriodComparison{Baseline: before, Current: after}
-	out.Changes.Steps.MeasuredDaysEqual = before.Steps.MeasuredDays == after.Steps.MeasuredDays
-	out.Changes.Steps.DailyAverage = FloatChange(calorieChange(before.Steps.DailyAverage, after.Steps.DailyAverage))
-	if before.Steps.Total != nil && after.Steps.Total != nil {
-		delta := *after.Steps.Total - *before.Steps.Total
-		out.Changes.Steps.Total = StepChange{Absolute: &delta, Percent: changePercent(float64(delta), float64(*before.Steps.Total))}
-	}
+	out.Changes.Steps = periodIntegerChanges(before.Steps, after.Steps)
 	out.Changes.TotalKilocalories = weeklyCalorieChanges(before.TotalKilocalories, after.TotalKilocalories)
 	out.Changes.ActiveKilocalories = weeklyCalorieChanges(before.ActiveKilocalories, after.ActiveKilocalories)
 	out.Changes.BasalKilocalories = weeklyCalorieChanges(before.BasalKilocalories, after.BasalKilocalories)
@@ -72,4 +67,15 @@ func weeklyCalorieChanges(before, after CalorieStatistics) WeeklyCalorieChanges 
 		DailyAverage:      FloatChange(calorieChange(before.DailyAverage, after.DailyAverage)),
 		MeasuredDaysEqual: before.MeasuredDays == after.MeasuredDays,
 	}
+}
+
+func periodIntegerChanges(before, after StepStatistics) WeeklyStepChanges {
+	out := WeeklyStepChanges{}
+	out.MeasuredDaysEqual = before.MeasuredDays == after.MeasuredDays
+	out.DailyAverage = FloatChange(calorieChange(before.DailyAverage, after.DailyAverage))
+	if before.Total != nil && after.Total != nil {
+		delta := *after.Total - *before.Total
+		out.Total = StepChange{Absolute: &delta, Percent: changePercent(float64(delta), float64(*before.Total))}
+	}
+	return out
 }
