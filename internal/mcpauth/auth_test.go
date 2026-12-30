@@ -339,9 +339,12 @@ func (r *syntheticReader) DailySpO2(context.Context, string) (*garmin.SpO2, erro
 	return &garmin.SpO2{CalendarDate: "2026-12-29"}, nil
 }
 
-func (r *syntheticReader) SearchActivities(context.Context, garmin.ActivitySearch) ([]garmin.Activity, error) {
+func (r *syntheticReader) SearchActivities(_ context.Context, q garmin.ActivitySearch) ([]garmin.Activity, error) {
 	r.calls.Add(1)
-	return []garmin.Activity{{StartTimeLocal: "2026-12-29 10:00:00"}}, nil
+	if q.Start != 0 {
+		return nil, nil
+	}
+	return []garmin.Activity{{ActivityID: new(int64(1)), StartTimeLocal: "2026-12-29 10:00:00"}}, nil
 }
 
 func (r *syntheticReader) ActivityDetails(_ context.Context, id int64) (*garmin.ActivityDetails, error) {
@@ -397,7 +400,7 @@ func TestAuthenticatedMCPIntegration(t *testing.T) {
 		t.Fatal("unexpected identity")
 	}
 	tools, err := session.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 24 {
+	if err != nil || len(tools.Tools) != 28 {
 		t.Fatal("tool discovery failed")
 	}
 	for _, name := range []string{"get_daily_summary", "get_daily_sleep", "get_daily_hrv", "get_daily_heart_rate", "get_daily_spo2", "analyze_daily_activity"} {
@@ -488,7 +491,21 @@ func TestAuthenticatedMCPIntegration(t *testing.T) {
 	if err != nil || sleepComparison.IsError {
 		t.Fatalf("authenticated sleep comparison failed: %v", err)
 	}
-	if reader.calls.Load() != 828 || issuer.calls.Load() < 26 {
+	for _, name := range []string{"analyze_health_period", "compare_health_periods", "analyze_sport_period", "compare_sport_periods"} {
+		args := map[string]any{"start_date": "2026-12-29", "end_date": "2026-12-29"}
+		if strings.Contains(name, "health") {
+			args["group"] = "body_composition"
+		}
+		if strings.HasPrefix(name, "compare") {
+			args["baseline_start_date"] = "2026-12-29"
+			args["baseline_end_date"] = "2026-12-29"
+		}
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil || result.IsError {
+			t.Fatalf("authenticated invocation of %s failed: %v %v", name, result, err)
+		}
+	}
+	if reader.calls.Load() != 834 || issuer.calls.Load() < 30 {
 		t.Fatal("missing per-request authorization or invocations")
 	}
 	body := `{"jsonrpc":"2.0","id":99,"method":"initialize","params":{"padding":"` + strings.Repeat("x", 65<<10) + `"}}`
@@ -503,7 +520,7 @@ func TestAuthenticatedMCPIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	oversizedResponse.Body.Close()
-	if oversizedResponse.StatusCode != http.StatusRequestEntityTooLarge || reader.calls.Load() != 828 {
+	if oversizedResponse.StatusCode != http.StatusRequestEntityTooLarge || reader.calls.Load() != 834 {
 		t.Fatal("oversized MCP request was not rejected before tool invocation")
 	}
 	response, err := httpServer.Client().Get(httpServer.URL + "/mcp")

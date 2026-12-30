@@ -46,6 +46,10 @@ This project is **not affiliated with, endorsed by, or sponsored by Garmin**. Ga
 - `analyze_yearly_activity`: full calendar-year step/calorie totals, averages and measurement coverage.
 - `analyze_sleep_period`: grouped sleep statistics for explicit daily through yearly date ranges.
 - `compare_sleep_periods`: sleep-duration, awakening-count and nocturnal-measurement changes between two explicit periods.
+- `analyze_health_period`: grouped recovery, cardiovascular, body composition or aerobic fitness measurements.
+- `compare_health_periods`: changes in a selected health group between two explicit periods.
+- `analyze_sport_period`: recorded activity counts, duration, distance and calories overall and by activity type.
+- `compare_sport_periods`: changes in recorded activity volume between two explicit periods.
 - `get_daily_sleep`: sleep measurements for one date.
 - `get_daily_hrv`: selected HRV summary measurements for one date.
 - `get_daily_spo2`: selected blood oxygen saturation measurements for one date.
@@ -122,13 +126,29 @@ A present source with no measurements counts toward source coverage only. Missin
 
 Both sleep tools first read sleep archives in the configured private cache using the same owner/region isolation and snapshot selection as step/calorie analysis: completed refresh catalogs precede committed import dates, then newer checkpoint timestamp and cache key break ties. Archives have no freshness guarantee and incomplete refresh catalogs are ignored. Processed absence is distinct from uncovered dates; refresh gaps do not establish absence. Uncovered contiguous dates use existing exact-range sleep-summary caches/API windows of at most 31 dates. A wholly uncovered year needs twelve requests; fragmented archive gaps can require more. Within a comparison, shared dates (including absences) are read once. Importing sleep history enables offline analysis and comparison after restart, without relying on a fresh ordinary read cache. The tools do not import or refresh archives automatically. Local archive discovery scans the cache per period, and network pacing/caller timeouts still apply. Existing sleep read tools are unchanged.
 
+`analyze_health_period` accepts `{"group":"recovery","start_date":"2024-02-01","end_date":"2024-02-29"}`. Use one inclusive date for a daily report or up to 366 dates for a custom week, month or year. Each dataset returns source dates and a measured-day count and average for each measurement.
+
+| Group | Measurements |
+| --- | --- |
+| `recovery` | Nightly HRV average and five-minute high, Body Battery charged and drained, overall stress, and stress durations in seconds with measured totals and daily averages |
+| `cardiovascular` | Resting, minimum and maximum heart rate in bpm, and daily average and lowest SpO2 in percent |
+| `body_composition` | Weight in kilograms, BMI, body fat, body water, bone and muscle mass, visceral fat and metabolic age |
+| `aerobic_fitness` | Reported and precise VO2 max values for generic, cycling and rowing, each with separate coverage |
+
+Same-day weight samples are averaged per measurement before averaging across dates. VO2 max retains the first observation per sport and date, including when its measurements are unavailable. Heart rate and SpO2 minima and maxima are averaged from the reported daily values. HRV, VO2 max and other fields without specified units retain Garmin's values.
+
+`analyze_sport_period` uses the same date bounds without a group. It reports active days and distinct activity counts, overall and by Garmin activity type. Duration, distance and calories report measured-activity counts, totals and averages in seconds, meters and kcal. An empty period has zero activities and null volume measurements. The tool uses activity search summaries with multisport child activities excluded. Each activity needs an ID and local start date for deduplication. Conflicting dates for the same ID within a report produce an error. The report omits IDs, start times, free text and GPS.
+
+`compare_health_periods` and `compare_sport_periods` accept the same current bounds plus `baseline_start_date` and `baseline_end_date`. Both periods retain their own coverage. Changes are current minus baseline, with percentages relative to baseline when available and nonzero. Missing measurements stay null and measured zero counts. Totals are compared as recorded for each period, including periods of different lengths. Invalid dates, negative or non-finite analyzed measurements, out-of-range SpO2, overflow and read failures produce errors without a partial report.
+
+The health and sport tools prefer scoped, completed refresh catalogs, then committed import coverage, before reading uncovered dates through the existing caches and API. Archives are snapshots and refreshes retain records absent from later responses. Sport coverage requires a finished import window or a completed refresh over the date. An activity found in an earlier refresh extension outside the current proven windows only establishes that one activity was seen, so analysis fetches that date again. A sport call permits up to 400 search pages across uncovered windows and stops at an empty page for each window. Daily HRV, heart rate and SpO2 each require up to one read per uncovered date. Long or fragmented periods can exceed caller timeouts. Import the relevant history for offline reports. These tools neither start imports nor refresh archives automatically.
+
 ### Planned
 
 | Area | Intended capability |
 | --- | --- |
 | Data coverage | MCP HRV range tools and detailed readings; raw heart rate readings; raw SpO2 readings |
 | Synchronization | Refresh of remaining health/detail/workout archives; activity-summary and sleep refresh are available below |
-| Insights | Analyses and comparisons for health metrics beyond sleep and steps/calories through read-only MCP tools |
 | Remote access | Real-provider and ChatGPT acceptance testing of the implemented OAuth resource server |
 | Self-hosting | Distroless Docker image, Coolify guidance, and an installation guide |
 

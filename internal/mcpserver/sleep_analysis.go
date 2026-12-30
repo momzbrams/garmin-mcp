@@ -9,17 +9,9 @@ import (
 	"github.com/momzbrams/garmin-mcp/internal/garmin"
 )
 
-type SleepPeriodInput struct {
-	StartDate string `json:"start_date" jsonschema:"First Garmin calendar date in YYYY-MM-DD format, inclusive; explicit daily, weekly, monthly or yearly bounds, at most 366 dates"`
-	EndDate   string `json:"end_date" jsonschema:"Last Garmin calendar date in YYYY-MM-DD format, inclusive, not before start_date"`
-}
+type SleepPeriodInput = PeriodInput
 
-type SleepComparisonInput struct {
-	BaselineStartDate string `json:"baseline_start_date" jsonschema:"First reference Garmin calendar date in YYYY-MM-DD format, inclusive"`
-	BaselineEndDate   string `json:"baseline_end_date" jsonschema:"Last reference calendar date, inclusive; reference period may contain 1 to 366 dates"`
-	StartDate         string `json:"start_date" jsonschema:"First current Garmin calendar date in YYYY-MM-DD format, inclusive"`
-	EndDate           string `json:"end_date" jsonschema:"Last current calendar date, inclusive; current period may contain 1 to 366 dates"`
-}
+type SleepComparisonInput = PeriodComparisonInput
 
 func addSleepAnalysisTools(server *mcp.Server, reader HealthReader) {
 	mcp.AddTool(server, &mcp.Tool{

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -19,6 +20,22 @@ type archiveSnapshot[T any] struct {
 }
 
 func archivedMeasurements[T any](ctx context.Context, c *Client, startDate, endDate, importDataset, refreshDataset string, decode func([]byte, string, string, bool) (archiveSnapshot[T], error), dateOf func(T) string) (map[string]*T, error) {
+	rows, err := archivedRows(ctx, c, startDate, endDate, importDataset, refreshDataset, false, decode, dateOf)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]*T, len(rows))
+	for date, items := range rows {
+		out[date] = nil
+		if len(items) > 0 {
+			out[date] = &items[0]
+		}
+	}
+	return out, nil
+}
+
+// A key with no rows establishes coverage. An absent key requires a live/cache read.
+func archivedRows[T any](ctx context.Context, c *Client, startDate, endDate, importDataset, refreshDataset string, paged bool, decode func([]byte, string, string, bool) (archiveSnapshot[T], error), dateOf func(T) string) (map[string][]T, error) {
 	if _, err := parseDate(startDate); err != nil {
 		return nil, err
 	}
@@ -41,7 +58,7 @@ func archivedMeasurements[T any](ctx context.Context, c *Client, startDate, endD
 	if c.closed {
 		return nil, ErrClosed
 	}
-	out := make(map[string]*T)
+	out := make(map[string][]T)
 	if c.cache == nil {
 		return out, ctx.Err()
 	}
@@ -83,12 +100,20 @@ func archivedMeasurements[T any](ctx context.Context, c *Client, startDate, endD
 			var bounds struct {
 				StartDate string `json:"start_date"`
 				EndDate   string `json:"end_date"`
+				PageSize  int    `json:"page_size"`
 			}
 			if json.Unmarshal(entry.Data, &bounds) != nil || validateRange(bounds.StartDate, bounds.EndDate, MaxSummaryImportDays) != nil {
 				continue
 			}
-			refresh := key == c.cache.key(cacheRequest{refreshDataset, bounds.StartDate, bounds.EndDate})
-			if !refresh && key != c.cache.key(cacheRequest{importDataset, bounds.StartDate, bounds.EndDate}) {
+			suffix := ""
+			if paged {
+				if bounds.PageSize < 1 || bounds.PageSize > MaxActivityPageSize {
+					continue
+				}
+				suffix = ":" + strconv.Itoa(bounds.PageSize)
+			}
+			refresh := key == c.cache.key(cacheRequest{refreshDataset + suffix, bounds.StartDate, bounds.EndDate})
+			if !refresh && key != c.cache.key(cacheRequest{importDataset + suffix, bounds.StartDate, bounds.EndDate}) {
 				continue
 			}
 			snapshot, err := decode(entry.Data, bounds.StartDate, bounds.EndDate, refresh)
@@ -104,20 +129,25 @@ func archivedMeasurements[T any](ctx context.Context, c *Client, startDate, endD
 			if from > to {
 				continue
 			}
-			byDate := make(map[string]*T, len(data))
-			for i := range data {
-				byDate[dateOf(data[i])] = &data[i]
+			byDate := make(map[string][]T)
+			for _, item := range data {
+				date := dateOf(item)
+				if date == "" {
+					return nil, ErrInvalidResponse
+				}
+				if date >= from && date <= to {
+					byDate[date] = append(byDate[date], item)
+				}
 			}
 			first, _ := parseDate(from)
-			for day := first; day.Format(time.DateOnly) <= to; day = day.AddDate(0, 0, 1) {
+			last, _ := parseDate(to)
+			for day := first; !day.After(last); day = day.AddDate(0, 0, 1) {
 				date := day.Format(time.DateOnly)
 				// CoverageEndDate can include gaps between refresh windows.
 				// Only explicit records, original coverage and the current completed
 				// refresh window can establish source availability or absence.
-				if refresh && byDate[date] == nil && date > bounds.EndDate && (date < refreshStart || date > refreshEnd) {
-					if date == to {
-						break
-					}
+				// A single activity outside a proven window does not establish a full day.
+				if refresh && (paged || byDate[date] == nil) && date > bounds.EndDate && (date < refreshStart || date > refreshEnd) {
 					continue
 				}
 				previous, exists := ranks[date]
@@ -126,9 +156,6 @@ func archivedMeasurements[T any](ctx context.Context, c *Client, startDate, endD
 				}
 				out[date] = byDate[date]
 				ranks[date] = rank{refresh, entry.FetchedAt, key}
-				if date == to {
-					break
-				}
 			}
 		}
 		if readErr == io.EOF {

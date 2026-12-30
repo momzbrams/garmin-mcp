@@ -307,7 +307,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Tools) != 24 {
+	if len(list.Tools) != 28 {
 		t.Fatalf("got %d tools", len(list.Tools))
 	}
 	found := map[string]bool{}
@@ -328,6 +328,11 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	}
 	if !found["analyze_sleep_period"] || !found["compare_sleep_periods"] {
 		t.Fatal("sleep analysis tools missing")
+	}
+	for _, name := range []string{"analyze_health_period", "compare_health_periods", "analyze_sport_period", "compare_sport_periods"} {
+		if !found[name] {
+			t.Fatalf("period tool %s missing", name)
+		}
 	}
 	if !found["analyze_yearly_activity"] {
 		t.Fatal("yearly analysis tool missing")
@@ -446,13 +451,17 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	}
 }
 
+// The final rate-limited cases consume several fixture operation deadlines.
+// Allow time for those cases plus real cache and protocol work on slower hosts.
+const transportTestTimeout = 30 * time.Second
+
 func TestHTTPIntegration(t *testing.T) {
 	reader, reads := fixtureClient(t)
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", LocalHTTPHandler(New(reader)))
 	server := httptest.NewServer(mux)
 	defer server.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), transportTestTimeout)
 	defer cancel()
 	client := mcp.NewClient(&mcp.Implementation{Name: "integration", Version: "1"}, nil)
 	// Do not redirect MCP HTTP requests via the Garmin-only fixture transport.
@@ -698,7 +707,7 @@ func exerciseWeightEntries(t *testing.T, ctx context.Context, session *mcp.Clien
 }
 
 func TestSTDIOIntegration(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), transportTestTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestSTDIOHelper$")
 	cmd.Env = append(os.Environ(), "GARMIN_MCP_STDIO_HELPER=1")

@@ -91,12 +91,7 @@ func AnalyzeSleepPeriod(startDate, endDate string, sources []*garmin.Sleep) (Sle
 		out.Counts[key] = stat
 	}
 	for key, stat := range averages {
-		var average *float64
-		if stat.MeasuredDays > 0 {
-			v := *stat.Total / float64(stat.MeasuredDays)
-			average = &v
-		}
-		out.Measurements[key] = AverageStatistics{MeasuredDays: stat.MeasuredDays, DailyAverage: average}
+		out.Measurements[key] = AverageStatistics{MeasuredDays: stat.MeasuredDays, DailyAverage: stat.average()}
 	}
 	return out, nil
 }

@@ -97,12 +97,17 @@ func analyzeActivityPeriod(dates []string, summaries []*garmin.DailySummary) (Ac
 	}
 	out.Steps.finish()
 	for _, stat := range []*CalorieStatistics{&out.TotalKilocalories, &out.ActiveKilocalories, &out.BasalKilocalories} {
-		if stat.MeasuredDays > 0 {
-			average := *stat.Total / float64(stat.MeasuredDays)
-			stat.DailyAverage = &average
-		}
+		stat.DailyAverage = stat.average()
 	}
 	return out, nil
+}
+
+func (s CalorieStatistics) average() *float64 {
+	if s.MeasuredDays == 0 {
+		return nil
+	}
+	value := *s.Total / float64(s.MeasuredDays)
+	return &value
 }
 
 func (s *CalorieStatistics) add(value *float64) error {

@@ -28,10 +28,16 @@ func compareSleepPeriods(before, after SleepPeriod) SleepComparison {
 	}
 	out.Changes.Counts["awakenings"] = periodIntegerChanges(before.Counts["awakenings"], after.Counts["awakenings"])
 	for _, key := range sleepMeasurements {
-		a, b := before.Measurements[key], after.Measurements[key]
-		out.Changes.Measurements[key] = AverageChanges{DailyAverage: FloatChange(calorieChange(a.DailyAverage, b.DailyAverage)), MeasuredDaysEqual: a.MeasuredDays == b.MeasuredDays}
+		out.Changes.Measurements[key] = averageChanges(before.Measurements[key], after.Measurements[key])
 	}
 	return out
+}
+
+func averageChanges(before, after AverageStatistics) AverageChanges {
+	return AverageChanges{
+		DailyAverage:      FloatChange(calorieChange(before.DailyAverage, after.DailyAverage)),
+		MeasuredDaysEqual: before.MeasuredDays == after.MeasuredDays,
+	}
 }
 
 // CompareSleepPeriods validates both periods before computing changes.
