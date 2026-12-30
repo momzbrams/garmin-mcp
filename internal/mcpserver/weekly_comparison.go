@@ -2,7 +2,6 @@ package mcpserver
 
 import (
 	"context"
-	"errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/momzbrams/garmin-mcp/internal/analysis"
@@ -17,7 +16,7 @@ type WeeklyComparisonInput struct {
 func addWeeklyActivityComparisonTool(server *mcp.Server, reader HealthReader) {
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "compare_weekly_activity",
-		Description: "Compare Monday-through-Sunday step and calorie statistics for the weeks containing date and baseline_date. Returns both weekly analyses with coverage and per-metric total and daily_average changes: absolute = current - baseline; percent = absolute / baseline * 100. measured_days_equal compares each metric's coverage counts, not completeness. Totals compare measured days only; averages use each metric's own measured days. No normalization or extrapolation. Missing operands give null changes; zero baseline or nonrepresentable percent gives null percent while preserving absolute. At most fourteen daily-summary reads reuse the existing cache; same-week anchors use seven even without cache. Invalid dates/data and failed reads return errors without partial output. No timezone conversion, medical interpretation or archive traversal.",
+		Description: "Reads local summary archives first (completed refresh catalogs preferred, then committed import dates); uncovered dates use the daily-summary cache/API. Archives are snapshots without a freshness guarantee. Compare Monday-through-Sunday step and calorie statistics for the weeks containing date and baseline_date. Returns both weekly analyses with coverage and per-metric total and daily_average changes: absolute = current - baseline; percent = absolute / baseline * 100. measured_days_equal compares each metric's coverage counts, not completeness. Totals compare measured days only; averages use each metric's own measured days. No normalization or extrapolation. Missing operands give null changes; zero baseline or nonrepresentable percent gives null percent while preserving absolute. At most fourteen daily-summary reads reuse the existing cache; same-week anchors use seven even without cache. Invalid dates/data and failed reads return errors without partial output. No timezone conversion, medical interpretation.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, input WeeklyComparisonInput) (*mcp.CallToolResult, analysis.WeeklyActivityComparison, error) {
 		return compareWeeklyActivity(ctx, reader, input)
@@ -41,21 +40,11 @@ func compareWeeklyActivity(ctx context.Context, reader HealthReader, input Weekl
 			summaries[1] = summaries[0]
 			continue
 		}
-		for day, date := range dates[week] {
-			if err := ctx.Err(); err != nil {
-				return nil, analysis.WeeklyActivityComparison{}, publicError(err)
-			}
-			data, err := reader.DailySummary(ctx, date)
-			if errors.Is(err, garmin.ErrNoData) {
-				data = nil
-			} else if err != nil {
-				return nil, analysis.WeeklyActivityComparison{}, publicError(err)
-			}
-			if _, err := analysis.AnalyzeDailyActivity(date, data); err != nil {
-				return nil, analysis.WeeklyActivityComparison{}, publicError(err)
-			}
-			summaries[week][day] = data
+		data, err := readActivitySummaries(ctx, reader, dates[week][:])
+		if err != nil {
+			return nil, analysis.WeeklyActivityComparison{}, publicError(err)
 		}
+		copy(summaries[week][:], data)
 		// Do not fetch a second week after invalid aggregate data in the first.
 		if _, err := analysis.AnalyzeWeeklyActivity(anchors[week], summaries[week]); err != nil {
 			return nil, analysis.WeeklyActivityComparison{}, publicError(err)
