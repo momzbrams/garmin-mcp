@@ -268,6 +268,7 @@ func New(reader HealthReader) *mcp.Server {
 	addMonthlyActivityAnalysisTool(server, reader)
 	addMonthlyActivityComparisonTool(server, reader)
 	addYearlyActivityComparisonTool(server, reader)
+	addYearlyActivityAnalysisTool(server, reader)
 	return server
 }
 
