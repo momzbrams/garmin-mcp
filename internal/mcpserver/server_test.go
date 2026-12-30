@@ -307,7 +307,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.Tools) != 20 {
+	if len(list.Tools) != 21 {
 		t.Fatalf("got %d tools", len(list.Tools))
 	}
 	found := map[string]bool{}
@@ -325,6 +325,9 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	}
 	if !found["compare_weekly_activity"] {
 		t.Fatal("weekly comparison tool missing")
+	}
+	if !found["compare_yearly_activity"] {
+		t.Fatal("yearly comparison tool missing")
 	}
 	if !found["compare_monthly_activity"] {
 		t.Fatal("monthly comparison tool not found")
@@ -371,6 +374,7 @@ func exerciseSession(t *testing.T, ctx context.Context, session *mcp.ClientSessi
 	exerciseWeeklyActivityComparison(t, ctx, session)
 	exerciseMonthlyActivityAnalysis(t, ctx, session)
 	exerciseMonthlyActivityComparison(t, ctx, session)
+	exerciseYearlyActivityComparison(t, ctx, session)
 	exerciseDailyHRV(t, ctx, session)
 	exerciseDailyHeartRate(t, ctx, session)
 	exerciseDailySpO2(t, ctx, session)
@@ -452,7 +456,7 @@ func TestHTTPIntegration(t *testing.T) {
 	}
 	defer session.Close()
 	exerciseSession(t, ctx, session)
-	if reads.Load() != 204 { // Previous 96 reads plus 108 monthly dates; repeated anchors share all daily cache keys.
+	if reads.Load() != 480 { // Previous 204 reads plus 276 uncovered 2027 dates; repeated yearly anchors reuse daily cache keys.
 		t.Fatalf("upstream reads=%d; cache or validation failed", reads.Load())
 	}
 }
